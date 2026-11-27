@@ -76,7 +76,7 @@ class DriveProvider extends ChangeNotifier {
   static const stationaryEndAfter = Duration(minutes: 5);
 
   /// M3: how long the sign card stays on screen.
-  static const signCardDuration = Duration(seconds: 5);
+  static const signCardDuration = Duration(seconds: 8);
 
   /// M3: don't speak a sign right after an overspeed warning.
   static const signAfterOverspeedGap = Duration(seconds: 6);
@@ -148,6 +148,9 @@ class DriveProvider extends ChangeNotifier {
 
   /// Sign shown on the Drive card; cleared after [signCardDuration].
   SignDetection? get visibleSign => _visibleSign;
+
+  double get signDebugPeak => _signs.debugPeakScore;
+  String get signDebugLabel => _signs.debugPeakLabel;
 
   /// Spoken alerts follow the voice setting and the in-session mute.
   /// Text-to-speech does not need the microphone.
@@ -294,6 +297,7 @@ class DriveProvider extends ChangeNotifier {
     final d = _detector;
     if (d is! CameraYoloHazardDetector) return;
     if (!await _signs.start()) return;
+    unawaited(_tts.warmUp());
     _signSub = _signs.detections.listen(_onSign);
     _signReadingSub = _signs.readings.listen(_onSignReading);
     d.onFrameTap = _signs.onCameraFrame;
@@ -389,6 +393,19 @@ class DriveProvider extends ChangeNotifier {
   }
 
   void _enqueueAlert(DriveAlert alert) {
+    // Same sighting (sign + later OCR) updates in place, no second toast.
+    if (_activeAlert?.id == alert.id) {
+      _activeAlert = alert;
+      notifyListeners();
+      return;
+    }
+    final queued = _alertQueue.indexWhere((a) => a.id == alert.id);
+    if (queued >= 0) {
+      _alertQueue[queued] = alert;
+      notifyListeners();
+      return;
+    }
+
     if (_activeAlert == null) {
       _activeAlert = alert;
       notifyListeners();
@@ -688,8 +705,11 @@ class DriveProvider extends ChangeNotifier {
     if (!_signsActive) return;
 
     _showSignCard(sign);
+    _enqueueAlert(DriveAlert.sign(sign));
     notifyListeners();
 
+    // One-class boards wait for OCR so the spoken limit matches the HUD.
+    if (sign.sign == TrafficSign.genericSign) return;
     if (sign.sign.action != SignAction.speak || !_signMayTalk) return;
     unawaited(
       _tts.announceSign(
@@ -705,25 +725,53 @@ class DriveProvider extends ChangeNotifier {
     if (!_signsActive) return;
 
     final limit = reading.ocrSpeedLimit;
-    if (reading.sign.isSpeedLimitCandidate) {
+    final english = reading.ocrEnglish;
+    final urdu = reading.ocrUrdu;
+    final spoken = english != null &&
+        english.isNotEmpty &&
+        english != 'Traffic sign ahead';
+
+    if (reading.sign.isSpeedLimitCandidate ||
+        reading.sign == TrafficSign.genericSign) {
       // M4: only an OCR-read number changes the limit, never the label.
-      if (limit == null) return;
-      _speedLimitKph = limit;
+      if (limit == null && reading.sign.isSpeedLimitCandidate) return;
+      if (limit != null) _speedLimitKph = limit;
       _showSignCard(reading);
+      _enqueueAlert(DriveAlert.sign(reading));
       notifyListeners();
-      if (_signMayTalk) {
+      if (!_signMayTalk) return;
+      if (spoken) {
+        unawaited(
+          _tts.announceSign(
+            _language,
+            english: english,
+            urdu: (urdu == null || urdu.isEmpty) ? english : urdu,
+          ),
+        );
+        return;
+      }
+      if (limit != null) {
         unawaited(_tts.announceSpeedLimit(_language, limitKph: limit));
       }
       return;
     }
 
-    // Other signs: add the OCR text to the card already on screen. Raw OCR
-    // text is never spoken (too noisy).
+    // Named classes: keep the card, speak OCR meaning when we have one.
     final visible = _visibleSign;
     if (visible == null || !visible.sameSightingAs(reading)) return;
     _visibleSign = reading;
     _lastSign = reading;
+    _enqueueAlert(DriveAlert.sign(reading));
     notifyListeners();
+    if (_signMayTalk && spoken) {
+      unawaited(
+        _tts.announceSign(
+          _language,
+          english: english,
+          urdu: (urdu == null || urdu.isEmpty) ? english : urdu,
+        ),
+      );
+    }
   }
 
   void _showSignCard(SignDetection sign) {

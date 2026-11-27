@@ -336,6 +336,14 @@ class _DriveCenterChips extends StatelessWidget {
                 info: detector.debugInfo,
               ),
             ],
+            if (kDebugMode) ...[
+              const SizedBox(height: 8),
+              _AiDebugChip(
+                label: drive.signDebugLabel,
+                score: drive.signDebugPeak,
+                info: 'sign peak',
+              ),
+            ],
           ],
         ),
       ),

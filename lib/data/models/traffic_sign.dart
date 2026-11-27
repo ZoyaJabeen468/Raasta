@@ -14,9 +14,10 @@ enum SignAction {
   ignore,
 }
 
-/// M3 traffic-sign classes (raasta_signs.tflite, 24 classes).
+/// M3 traffic-sign classes. The shipped TFLite is one class (`sign`).
+/// The 24 named values stay for OCR phrases and older 22/24-class heads.
 ///
-/// Declaration order MUST match the model's class ids (0–23).
+/// Declaration order of the first 24 MUST match those older class ids (0–23).
 enum TrafficSign {
   mph20(
     classLabel: '20_mph',
@@ -229,6 +230,18 @@ enum TrafficSign {
     urdu: 'پیلی بتی ہے۔',
     icon: Icons.traffic_rounded,
     color: AppColors.amber,
+  ),
+
+  /// Single-class detector (`signLabels = ['sign']`). The box is a sign;
+  /// OCR may still read a speed-limit number from the crop.
+  genericSign(
+    classLabel: 'sign',
+    action: SignAction.speak,
+    title: 'Traffic sign',
+    english: 'Traffic sign ahead',
+    urdu: 'آگے ٹریفک نشان ہے۔',
+    icon: Icons.traffic_rounded,
+    color: AppColors.amber,
   );
 
   const TrafficSign({
@@ -264,14 +277,15 @@ enum TrafficSign {
 
   static const numClasses = 24;
 
-  /// 24-class id (0–23) → sign.
+  /// 24-class id (0–23) → sign. [genericSign] is not part of that head.
   static TrafficSign? fromClassId(int id) {
-    if (id < 0 || id >= values.length) return null;
+    if (id < 0 || id >= numClasses) return null;
     return values[id];
   }
 
-  /// Maps a class id using the exported head width (22-class v2 or 24-class).
+  /// Maps a class id using the exported head width (1 / 22 / 24).
   static TrafficSign? fromModel(int id, int classCount) {
+    if (classCount == 1) return id == 0 ? genericSign : null;
     if (classCount == 24) return fromClassId(id);
     if (classCount != 22) return null;
     return switch (id) {

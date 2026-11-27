@@ -151,13 +151,26 @@ class _SignTestScreenState extends State<SignTestScreen> {
   Future<void> _speak(_SignResult r) async {
     final language = context.read<SettingsProvider>().settings.language;
     final sign = r.detection.sign;
-    final limit = r.ocr?.speedLimit;
+    final ocr = r.ocr;
+    if (ocr != null && ocr.hasSpokenMeaning) {
+      await _tts.announceSign(
+        language,
+        english: ocr.english,
+        urdu: ocr.urdu,
+      );
+      return;
+    }
+    final limit = ocr?.speedLimit;
     if (sign.isSpeedLimitCandidate) {
       if (limit == null) {
         _showSnack('No speed limit read, so the app stays silent.');
         return;
       }
       await _tts.announceSpeedLimit(language, limitKph: limit);
+      return;
+    }
+    if (sign.english.isEmpty) {
+      _showSnack('No spoken meaning for this board.');
       return;
     }
     await _tts.announceSign(language, english: sign.english, urdu: sign.urdu);

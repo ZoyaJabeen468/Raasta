@@ -29,8 +29,11 @@ class SignPreparedFrame {
   final int frameH;
 }
 
-/// Runs the M3 traffic-sign YOLOv8n TFLite model (24 classes, see
-/// [TrafficSign] for the class order).
+/// Labels for the shipped one-class sign detector (`raasta_signs.tflite`).
+const signLabels = ['sign'];
+
+/// Runs the M3 traffic-sign YOLOv8n TFLite model. The current export is
+/// one class ([signLabels]). Older 22- and 24-class heads still decode.
 ///
 /// Uses the full frame: signs and lights sit high in the image, so the
 /// lower-ROI crop used for road hazards would cut them off.
@@ -46,17 +49,16 @@ class SignInterpreter {
   final bool stillImage;
 
   static const assetPath = 'assets/models/raasta_signs.tflite';
-  static const numClasses = TrafficSign.numClasses;
+  static const numClasses = 1;
 
-  static const confThreshold = 0.62;
+  static const confThreshold = 0.35;
   static const iouThreshold = 0.45;
 
-  /// Real signs are small in frame; a box this large is almost always a
-  /// close-up false positive (dashboard, hand, wall).
-  static const maxBoxAreaFraction = 0.22;
-  static const minBoxAreaFraction = 0.0006;
+  /// Phone tests are often close-up. 0.22 was dropping real boards.
+  static const maxBoxAreaFraction = 0.70;
+  static const minBoxAreaFraction = 0.0004;
 
-  static const _knownClassCounts = {22, 24};
+  static const _knownClassCounts = {1, 22, 24};
 
   Interpreter? _interpreter;
   bool _ready = false;
@@ -389,11 +391,15 @@ class SignInterpreter {
       final boxArea = (x2 - x1) * (y2 - y1);
       if (frameArea <= 0) continue;
       final areaFrac = boxArea / frameArea;
-      if (areaFrac < minBoxAreaFraction) continue;
-      if (!stillImage) {
+      // One-class boards are often a full-screen print in demos.
+      // Do not drop them for size or vertical position.
+      if (classCount != 1 && !stillImage) {
+        if (areaFrac < minBoxAreaFraction) continue;
         if (areaFrac > maxBoxAreaFraction) continue;
         final centerY = ((y1 + y2) / 2) / frameH;
-        if (centerY < 0.04 || centerY > 0.78) continue;
+        if (centerY < 0.01 || centerY > 0.96) continue;
+      } else if (areaFrac < 0.0002) {
+        continue;
       }
 
       final sign = TrafficSign.fromModel(bestCls, classCount);
@@ -413,7 +419,11 @@ class SignInterpreter {
 
     lastPeakScore = peak;
     lastPeakLabel =
-        TrafficSign.fromModel(peakCls, classCount)?.classLabel ?? '-';
+        (classCount == signLabels.length &&
+            peakCls >= 0 &&
+            peakCls < signLabels.length)
+        ? signLabels[peakCls]
+        : TrafficSign.fromModel(peakCls, classCount)?.classLabel ?? '-';
     lastDebug = 'peak=${peak.toStringAsFixed(2)} ($lastPeakLabel) '
         'raw=${dets.length} shape=$_outShape C=$classCount';
     return dets;

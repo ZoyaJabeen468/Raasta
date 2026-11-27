@@ -51,6 +51,21 @@ void main() {
       final r = parseSignText('');
       expect(r.text, '');
       expect(r.speedLimit, isNull);
+      expect(r.hasSpokenMeaning, isFalse);
+    });
+
+    test('GO SLOW SPEED LIMIT 40 is spoken as go-slow plus the number', () {
+      final r = parseSignText('GO SLOW\nSPEED LIMIT\n40\nkm/h');
+      expect(r.speedLimit, 40);
+      expect(r.title, 'Limit 40');
+      expect(r.english, 'Go slow. Speed limit 40');
+      expect(r.hasSpokenMeaning, isTrue);
+    });
+
+    test('STOP and NO ENTRY become spoken phrases', () {
+      expect(parseSignText('STOP').english, 'Stop ahead');
+      expect(parseSignText('NO ENTRY').title, 'No entry');
+      expect(parseSignText('SCHOOL AHEAD').title, 'School');
     });
   });
 }

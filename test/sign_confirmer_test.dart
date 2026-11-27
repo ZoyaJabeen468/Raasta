@@ -100,6 +100,13 @@ void main() {
       expect(g.tryBegin(TrafficSign.mph20, at(10)), isTrue);
     });
 
+    test('one-class sign can be read again immediately', () {
+      final g = OcrGate();
+      expect(g.tryBegin(TrafficSign.genericSign, at(0)), isTrue);
+      g.end();
+      expect(g.tryBegin(TrafficSign.genericSign, at(1)), isTrue);
+    });
+
     test('plain ignore classes are never read', () {
       final g = OcrGate();
       expect(g.tryBegin(TrafficSign.busStop, at(0)), isFalse);

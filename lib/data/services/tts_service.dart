@@ -25,6 +25,9 @@ class TtsService {
 
   static const _minGap = Duration(seconds: 5);
 
+  /// Opens the engine so the first sign is not waiting on setup.
+  Future<void> warmUp() => _ensure();
+
   Future<void> _ensure() async {
     if (_ready) return;
     await _tts.setVolume(1);
@@ -290,6 +293,7 @@ class TtsService {
     required String urdu,
   }) async {
     if (_speaking || _signSpeaking) return false;
+    // Only yield to a recent hazard. Sign-to-sign must not wait 5s.
     final last = _lastAnnounceAt;
     if (last != null && DateTime.now().difference(last) < _minGap) {
       return false;
@@ -298,6 +302,7 @@ class TtsService {
     try {
       await _ensure();
       if (_speaking) return false;
+      await _tts.setSpeechRate(0.56);
 
       if (language == LanguagePreference.english) {
         await _setEnglish();
@@ -323,6 +328,9 @@ class TtsService {
       return true;
     } finally {
       _signSpeaking = false;
+      try {
+        await _tts.setSpeechRate(0.47);
+      } catch (_) {}
     }
   }
 

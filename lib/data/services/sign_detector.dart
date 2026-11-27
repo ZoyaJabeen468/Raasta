@@ -68,13 +68,17 @@ class SignDetector {
   final _controller = StreamController<SignDetection>.broadcast();
   final _readings = StreamController<SignDetection>.broadcast();
 
-  static const minInferGap = Duration(milliseconds: 2500);
+  static const minInferGap = Duration(milliseconds: 400);
   static const confThreshold = SignInterpreter.confThreshold;
 
-  /// Longest side of an OCR crop; keeps the YUV→RGB work small.
-  static const maxCropSide = 640;
+  /// Longest side of a fallback full-res OCR crop.
+  static const maxCropSide = 320;
 
-  final _confirmer = SignConfirmer(confThreshold: confThreshold);
+  final _confirmer = SignConfirmer(
+    requiredStreak: 1,
+    cooldown: const Duration(seconds: 3),
+    confThreshold: confThreshold,
+  );
   final _ocrGate = OcrGate();
 
   bool _running = false;
@@ -97,6 +101,7 @@ class SignDetector {
     if (_running) return true;
     final loaded = await _model.load();
     _running = loaded;
+    if (loaded) unawaited(_ocr.warmUp());
     return loaded;
   }
 
@@ -160,14 +165,22 @@ class SignDetector {
         deviceOrientation: deviceOrientation,
         isFront: isFront,
       );
-      final prepared = await Isolate.run(() {
+      final pack = await Isolate.run(() {
         final rgb = snap.toRgb(maxSide: size, rotation: rotation);
         if (rgb == null) return null;
-        return SignInterpreter.prepareFrame(rgb, size, nchw);
+        final prepared = SignInterpreter.prepareFrame(rgb, size, nchw);
+        final bytes = Uint8List(rgb.width * rgb.height * 3);
+        var i = 0;
+        for (final p in rgb) {
+          bytes[i++] = p.r.toInt();
+          bytes[i++] = p.g.toInt();
+          bytes[i++] = p.b.toInt();
+        }
+        return _InferPack(prepared, rgb.width, rgb.height, bytes);
       });
-      if (prepared == null || !_running) return;
+      if (pack == null || !_running) return;
 
-      final hits = await _model.detectPrepared(prepared);
+      final hits = await _model.detectPrepared(pack.prepared);
 
       final now = DateTime.now();
       if (_lastDebugLog == null ||
@@ -178,11 +191,15 @@ class SignDetector {
 
       final pick = _confirmer.add(hits, now);
       if (pick == null) return;
+      debugPrint(
+        'RAASTA sign confirmed ${pick.sign.classLabel} '
+        'conf=${pick.confidence.toStringAsFixed(2)}',
+      );
       if (!pick.sign.isSpeedLimitCandidate && !_controller.isClosed) {
         _controller.add(pick);
       }
       // Not awaited: the next camera frame doesn't wait for OCR.
-      unawaited(_readSign(pick, snap, rotation, now));
+      unawaited(_readSign(pick, snap, rotation, now, pack));
     } catch (e, st) {
       debugPrint('Sign inference error: $e\n$st');
     } finally {
@@ -195,6 +212,7 @@ class SignDetector {
     _SignFrame snap,
     int rotation,
     DateTime now,
+    _InferPack pack,
   ) async {
     final label = pick.sign.classLabel;
     if (!OcrService.isSupported) return;
@@ -204,9 +222,17 @@ class SignDetector {
     }
     try {
       final box = paddedSignBox(pick);
-      final crop = await Isolate.run(
-        () => snap.cropRgb(box: box, rotation: rotation, maxSide: maxCropSide),
-      );
+      // Reuse the already-decoded inference RGB when the board is large
+      // enough. A second full-res YUV convert was adding ~1s before voice.
+      var crop = _cropRgbPlane(pack.rgb, pack.width, pack.height, box);
+      if (crop == null ||
+          crop.width < minSignCropSide ||
+          crop.height < minSignCropSide) {
+        crop = await Isolate.run(
+          () =>
+              snap.cropRgb(box: box, rotation: rotation, maxSide: maxCropSide),
+        );
+      }
       if (crop == null) {
         debugPrint('RAASTA OCR: sign=$label skipped (crop too small)');
         return;
@@ -216,12 +242,28 @@ class SignDetector {
       final result = await _ocr.readSign(crop, sign: label);
       if (result == null || !_running || _readings.isClosed) return;
 
-      if (pick.sign.isSpeedLimitCandidate) {
-        final limit = result.speedLimit;
-        if (limit == null) return;
-        _readings.add(pick.withOcr(text: result.text, speedLimit: limit));
+      if (pick.sign.isSpeedLimitCandidate ||
+          pick.sign == TrafficSign.genericSign) {
+        if (result.speedLimit == null && result.text.isEmpty) return;
+        _readings.add(
+          pick.withOcr(
+            text: result.text,
+            speedLimit: result.speedLimit,
+            title: result.title,
+            english: result.english,
+            urdu: result.urdu,
+          ),
+        );
       } else if (result.text.isNotEmpty) {
-        _readings.add(pick.withOcr(text: result.text));
+        _readings.add(
+          pick.withOcr(
+            text: result.text,
+            speedLimit: result.speedLimit,
+            title: result.title,
+            english: result.english,
+            urdu: result.urdu,
+          ),
+        );
       }
     } catch (e) {
       debugPrint('RAASTA OCR: sign=$label failed: $e');
@@ -229,6 +271,39 @@ class SignDetector {
       _ocrGate.end();
     }
   }
+}
+
+class _InferPack {
+  const _InferPack(this.prepared, this.width, this.height, this.rgb);
+  final SignPreparedFrame prepared;
+  final int width;
+  final int height;
+  final Uint8List rgb;
+}
+
+img.Image? _cropRgbPlane(
+  Uint8List rgb,
+  int w,
+  int h,
+  List<double> box,
+) {
+  if (w <= 0 || h <= 0 || rgb.length < w * h * 3) return null;
+  final x0 = (box[0] * w).floor().clamp(0, w - 1);
+  final y0 = (box[1] * h).floor().clamp(0, h - 1);
+  final x1 = (box[2] * w).ceil().clamp(x0 + 1, w);
+  final y1 = (box[3] * h).ceil().clamp(y0 + 1, h);
+  final cw = x1 - x0;
+  final ch = y1 - y0;
+  if (cw < 8 || ch < 8) return null;
+  final out = img.Image(width: cw, height: ch);
+  for (var y = 0; y < ch; y++) {
+    final srcRow = ((y0 + y) * w + x0) * 3;
+    for (var x = 0; x < cw; x++) {
+      final i = srcRow + x * 3;
+      out.setPixelRgb(x, y, rgb[i], rgb[i + 1], rgb[i + 2]);
+    }
+  }
+  return out;
 }
 
 /// Copied camera planes so inference can run after the stream callback

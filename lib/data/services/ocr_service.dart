@@ -14,12 +14,21 @@ class SignOcrResult {
     required this.text,
     required this.speedLimit,
     required this.elapsedMs,
+    this.title = 'Traffic sign',
+    this.english = 'Traffic sign ahead',
+    this.urdu = 'آگے ٹریفک نشان ہے۔',
   });
 
   /// Uppercase, single-spaced. May be empty when no text was found.
   final String text;
   final int? speedLimit;
+  final String title;
+  final String english;
+  final String urdu;
   final int elapsedMs;
+
+  bool get hasSpokenMeaning =>
+      speedLimit != null || (title.isNotEmpty && title != 'Traffic sign');
 }
 
 /// M3 English OCR on sign crops with on-device Google ML Kit (Latin script).
@@ -42,6 +51,12 @@ class OcrService {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  /// Creates the recognizer so the first live board is not a cold start.
+  Future<void> warmUp() async {
+    if (_closed || !isSupported || _recognizer != null) return;
+    _recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+  }
+
   /// Reads text from an upright sign crop. Never throws; returns null if OCR
   /// is unavailable or fails. [sign] is only used for the log line.
   Future<SignOcrResult?> readSign(img.Image crop, {String sign = '-'}) async {
@@ -49,11 +64,14 @@ class OcrService {
     final watch = Stopwatch()..start();
     File? file;
     try {
-      final jpg = await Isolate.run(() => _encodeForOcr(crop));
+      // Small live crops encode fast enough on this isolate.
+      final jpg = crop.width * crop.height > 180000
+          ? await Isolate.run(() => _encodeForOcr(crop))
+          : _encodeForOcr(crop);
       file = File(
         '${Directory.systemTemp.path}/raasta_ocr_${_fileSeq++ % 4}.jpg',
       );
-      await file.writeAsBytes(jpg, flush: true);
+      await file.writeAsBytes(jpg, flush: false);
 
       final recognizer = _recognizer ??= TextRecognizer(
         script: TextRecognitionScript.latin,
@@ -65,11 +83,14 @@ class OcrService {
       final ms = watch.elapsedMilliseconds;
       debugPrint(
         "RAASTA OCR: sign=$sign text='${parsed.text}' "
-        'limit=${parsed.speedLimit} ms=$ms',
+        "title='${parsed.title}' limit=${parsed.speedLimit} ms=$ms",
       );
       return SignOcrResult(
         text: parsed.text,
         speedLimit: parsed.speedLimit,
+        title: parsed.title,
+        english: parsed.english,
+        urdu: parsed.urdu,
         elapsedMs: ms,
       );
     } catch (e) {

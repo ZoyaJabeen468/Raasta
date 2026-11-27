@@ -83,8 +83,12 @@ class OcrGate {
   /// Returns true and marks the gate busy if OCR may run for [sign] now.
   bool tryBegin(TrafficSign sign, DateTime now) {
     if (_busy || !sign.wantsOcr) return false;
-    final last = _lastRunAt[sign];
-    if (last != null && now.difference(last) < perSignGap) return false;
+    // One-class `sign` is every board, so a per-label gap would skip the
+    // next speed-limit disc after the first OCR.
+    if (sign != TrafficSign.genericSign) {
+      final last = _lastRunAt[sign];
+      if (last != null && now.difference(last) < perSignGap) return false;
+    }
     _busy = true;
     _lastRunAt[sign] = now;
     return true;

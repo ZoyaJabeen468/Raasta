@@ -42,7 +42,8 @@ class _SignChip extends StatelessWidget {
     final sign = detection.sign;
     final tint = sign.color;
     final limit = detection.ocrSpeedLimit;
-    final title = limit != null ? 'Limit $limit' : sign.title;
+    final title = detection.ocrTitle ??
+        (limit != null ? 'Limit $limit' : sign.title);
     final ocr = detection.ocrText;
     final ocrLine = ocr == null || ocr.isEmpty || ocr == '$limit' ? null : ocr;
 

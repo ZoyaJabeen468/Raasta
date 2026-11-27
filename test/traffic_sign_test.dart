@@ -14,8 +14,11 @@ void main() {
       expect(TrafficSign.fromClassId(24), isNull);
     });
 
-    test('has exactly 24 classes', () {
-      expect(TrafficSign.values.length, TrafficSign.numClasses);
+    test('has exactly 24 model classes', () {
+      expect(TrafficSign.numClasses, 24);
+      expect(TrafficSign.fromClassId(23), TrafficSign.yellowLight);
+      expect(TrafficSign.fromClassId(24), isNull);
+      expect(TrafficSign.fromModel(0, 1), TrafficSign.genericSign);
     });
   });
 

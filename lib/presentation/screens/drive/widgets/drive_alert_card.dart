@@ -3,7 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../models/drive_alert.dart';
 
-/// Bottom toast alert with dismiss — shared by hazard, overspeed, wrong-way.
+/// Bottom toast alert with dismiss — hazard, overspeed, sign, wrong-way.
 class DriveAlertCard extends StatelessWidget {
   const DriveAlertCard({
     super.key,
