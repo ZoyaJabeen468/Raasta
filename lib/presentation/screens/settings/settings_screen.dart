@@ -259,8 +259,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.u_turn_left_rounded,
                   title: 'Wrong-way demo mode',
                   subtitle: config.wrongWayDemoMode
-                      ? 'On Drive: alert after ~20s (FYP demo)'
-                      : 'Off: uses GPS heading vs trip direction (~60s)',
+                      ? 'On Drive: alert after ~20s, not saved to trips'
+                      : 'Off: camera traffic flow + GPS, confirmed over 60s',
                   value: config.wrongWayDemoMode,
                   onChanged: settings.setWrongWayDemoMode,
                 ),
@@ -270,6 +270,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SectionLabel('M3 · Traffic signs'),
             SettingsGroup(
               children: [
+                SettingsSwitch(
+                  icon: Icons.signpost_outlined,
+                  title: 'Traffic sign detection',
+                  subtitle: config.signDetection
+                      ? 'On Drive: sign model and OCR run'
+                      : 'Off: no sign cards or sign voice on Drive',
+                  value: config.signDetection,
+                  onChanged: settings.setSignDetection,
+                ),
                 SettingsRow(
                   icon: Icons.traffic_outlined,
                   title: 'Sign recognition test',

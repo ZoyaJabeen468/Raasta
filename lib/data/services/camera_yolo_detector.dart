@@ -6,6 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/hazard_type.dart';
+import '../models/vehicle_observation.dart';
 import 'hazard_detector.dart';
 import 'yolo_frame_worker.dart';
 import 'yolo_m2_interpreter.dart';
@@ -82,6 +83,15 @@ class CameraYoloHazardDetector extends ChangeNotifier
 
   /// Shares every streamed frame without opening the camera twice.
   CameraFrameTap? onFrameTap;
+
+  /// M6: vehicles from each inference. Only called when the loaded model has
+  /// the Pass 6 vehicle classes; the 11-class model never calls it.
+  void Function(VehicleFrame frame)? onVehicles;
+
+  bool _vehicleModel = false;
+
+  /// True once a frame has come back from a model with vehicle classes.
+  bool get usingVehicleModel => _vehicleModel;
 
   bool get usingRealtimeModel => _usingModel;
   double debugPeakScore = 0;
@@ -196,6 +206,13 @@ class CameraYoloHazardDetector extends ChangeNotifier
       final hits = postResult.hits;
 
       final now = DateTime.now();
+      _vehicleModel = postResult.hasVehicleClasses;
+      if (_vehicleModel) {
+        // Empty frames are sent too: they move the estimator's clock on.
+        onVehicles?.call(
+          VehicleFrame(at: now, vehicles: postResult.vehicles),
+        );
+      }
       final prev = _lastFrameDoneAt;
       _lastFrameDoneAt = now;
       if (prev != null) {

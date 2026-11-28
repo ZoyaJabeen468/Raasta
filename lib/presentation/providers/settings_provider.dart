@@ -36,6 +36,9 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setWrongWayDemoMode(bool value) =>
       _update(_settings.copyWith(wrongWayDemoMode: value));
 
+  Future<void> setSignDetection(bool value) =>
+      _update(_settings.copyWith(signDetection: value));
+
   Future<void> setLanguage(LanguagePreference value) =>
       _update(_settings.copyWith(language: value));
 

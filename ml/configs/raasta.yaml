@@ -1,4 +1,4 @@
-# Unified RAASTA detection classes (Module 2 + Module 5) — 11 classes.
+# Unified RAASTA detection classes (Module 2 + Module 5 + Module 6) — 19 classes (Pass 6).
 
 # On Colab, path should point to Drive merged folder.
 
@@ -33,4 +33,20 @@ names:
   9: donkey
 
   10: goat
+
+  11: two_wheeler_front
+
+  12: two_wheeler_rear
+
+  13: three_wheeler_front
+
+  14: three_wheeler_rear
+
+  15: four_wheeler_front
+
+  16: four_wheeler_rear
+
+  17: heavy_front
+
+  18: heavy_rear
 

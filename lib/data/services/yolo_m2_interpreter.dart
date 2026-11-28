@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
 
 import '../models/hazard_type.dart';
+import '../models/vehicle_observation.dart';
 import 'hazard_detector.dart';
 
 class YoloPreProcessResult {
@@ -57,8 +58,16 @@ class YoloPostProcessResult {
     required this.peakScore,
     required this.peakLabel,
     this.peakFate = '-',
+    this.vehicles = const [],
+    this.hasVehicleClasses = false,
   });
   final List<HazardDetection> hits;
+
+  /// M6: vehicle boxes with facing. Empty on the 11-class model.
+  final List<VehicleObservation> vehicles;
+
+  /// True when the loaded model has the Pass 6 vehicle classes (11-18).
+  final bool hasVehicleClasses;
   final double peakScore;
   final String peakLabel;
 
@@ -73,8 +82,10 @@ class _RawParseResult {
     this.peakScore,
     this.peakLabel, [
     this.peakFate = '-',
+    this.vehicles = const [],
   ]);
   final List<_Det> dets;
+  final List<_VehicleDet> vehicles;
   final double peakScore;
   final String peakLabel;
   final String peakFate;
@@ -84,7 +95,22 @@ class YoloM2Interpreter {
   YoloM2Interpreter();
 
   static const assetPath = 'assets/models/raasta_m2_m5.tflite';
+
+  /// Hazard classes 0-10 (M2 road + M5 life). Same ids in every export.
   static const numClasses = 11;
+
+  /// Pass 6 export: 11 hazards + 8 vehicle type x facing classes (M6).
+  static const vehicleModelClasses = 19;
+
+  /// Head widths we can read: Pass 6, Pass 5, legacy 8-class.
+  static const supportedClassCounts = {vehicleModelClasses, numClasses, 8};
+
+  /// Vehicle boxes below this are not sent to M6. The flow estimator has its
+  /// own, stricter gate.
+  static const vehicleThreshold = 0.40;
+
+  /// Same vehicle seen as both front and rear: keep the stronger box.
+  static const vehicleIouThreshold = 0.50;
 
   static const confThreshold = 0.42;
   /// Same as pothole. 0.50 was dropping real painted breakers (0.43–0.49).
@@ -179,27 +205,37 @@ class YoloM2Interpreter {
     final layout = _nchw ? 'NCHW' : 'NHWC';
     lastDebug =
         'loaded in=$_inShape out=$_outShape size=$_inputSize $layout '
-        'C=${classCount ?? "?"} (expected $numClasses)';
+        'C=${classCount ?? "?"} (expected $supportedClassCounts)';
     debugPrint('YoloM2 $lastDebug');
-    if (classCount != null && classCount != numClasses && classCount != 8) {
+    if (classCount == null) {
       debugPrint(
-        'YoloM2 warning: unexpected class count $classCount '
-        '(want $numClasses or legacy 8). Unknown ids will not map to pothole.',
+        'YoloM2 warning: output $_outShape is not a known head '
+        '(want $supportedClassCounts classes). Detection is off.',
       );
     }
   }
 
-  /// YOLO head width minus 4 box channels. 11 = current export, 8 = legacy.
+  /// True when this output shape carries the M6 vehicle classes.
+  static bool hasVehicleClasses(List<int> outShape) =>
+      classCountFromOutShape(outShape) == vehicleModelClasses;
+
+  /// YOLO head width minus 4 box channels: 19 (Pass 6), 11 (Pass 5) or 8.
   static int? classCountFromOutShape(List<int> outShape) {
+    final layout = _headLayout(outShape);
+    return layout == null ? null : layout.channels - 4;
+  }
+
+  /// Which axis holds the 4 + C channels. Checks axis 1 first, as exported.
+  static ({int channels, int anchors, bool channelsFirst})? _headLayout(
+    List<int> outShape,
+  ) {
     if (outShape.length < 3) return null;
     final d1 = outShape[1];
     final d2 = outShape[2];
-    const currentChannels = 4 + numClasses;
-    const legacyChannels = 12;
-    final channelsFirst = d1 == currentChannels || d1 == legacyChannels;
-    final channelsLast = d2 == currentChannels || d2 == legacyChannels;
-    if (!channelsFirst && !channelsLast) return null;
-    return (channelsFirst ? d1 : d2) - 4;
+    bool known(int c) => supportedClassCounts.contains(c - 4);
+    if (known(d1)) return (channels: d1, anchors: d2, channelsFirst: true);
+    if (known(d2)) return (channels: d2, anchors: d1, channelsFirst: false);
+    return null;
   }
 
   Future<bool> load() async {
@@ -363,7 +399,21 @@ class YoloM2Interpreter {
       peakScore: raw.peakScore,
       peakLabel: raw.peakLabel,
       peakFate: raw.peakFate,
+      vehicles: _vehicleNms(
+        raw.vehicles,
+        frameW: data.frameW.toDouble(),
+        frameH: data.frameH.toDouble(),
+      ),
+      hasVehicleClasses: hasVehicleClasses(data.outShape),
     );
+  }
+
+  /// Class 11-18 to facing. Odd ids are `_front`, even ids `_rear`.
+  /// Null for hazard ids or a model without vehicle classes.
+  static VehicleFacing? facingForClass(int id, int classCount) {
+    if (classCount != vehicleModelClasses) return null;
+    if (id < numClasses || id >= vehicleModelClasses) return null;
+    return (id - numClasses).isEven ? VehicleFacing.front : VehicleFacing.rear;
   }
 
   static Float32List _packInput(img.Image image, int size, bool isNchw) {
@@ -459,22 +509,17 @@ class YoloM2Interpreter {
     required int frameW,
     required int frameH,
   }) {
-    if (outShape.length < 3) {
+    final layout = _headLayout(outShape);
+    if (layout == null) {
       return const _RawParseResult([], 0, '-');
     }
-
-    final d1 = outShape[1];
-    final d2 = outShape[2];
-    final currentChannels = 4 + numClasses;
-    const legacyChannels = 12;
-    final channelsFirst = d1 == currentChannels || d1 == legacyChannels;
-    final channelsLast = d2 == currentChannels || d2 == legacyChannels;
-    if (!channelsFirst && !channelsLast) {
-      return const _RawParseResult([], 0, '-');
-    }
-    final channels = channelsFirst ? d1 : d2;
-    final anchors = channelsFirst ? d2 : d1;
+    final channels = layout.channels;
+    final anchors = layout.anchors;
+    final channelsFirst = layout.channelsFirst;
     final classCount = channels - 4;
+    final withVehicles = classCount == vehicleModelClasses;
+    // Hazard ids come first in every export; vehicles follow on Pass 6.
+    final hazardCount = withVehicles ? numClasses : classCount;
 
     double at(int c, int a) {
       final index = channelsFirst ? (c * anchors + a) : (a * channels + c);
@@ -485,11 +530,30 @@ class YoloM2Interpreter {
     var peakCls = -1;
     var peakFate = '-';
     final dets = <_Det>[];
+    final vehicles = <_VehicleDet>[];
 
     for (var i = 0; i < anchors; i++) {
+      if (withVehicles) {
+        final v = _vehicleAt(
+          i,
+          at,
+          classCount: classCount,
+          inputSize: inputSize,
+          gain: gain,
+          padX: padX,
+          padY: padY,
+          roiOffsetY: roiOffsetY,
+          frameW: frameW,
+          frameH: frameH,
+        );
+        if (v != null) vehicles.add(v);
+      }
+
+      // Debug peak and hazard alerts look at hazard classes only, so a
+      // car on the road does not hide the pothole score.
       var bestCls = 0;
       var bestScore = -1.0;
-      for (var c = 0; c < classCount; c++) {
+      for (var c = 0; c < hazardCount; c++) {
         final s = _probability(at(4 + c, i));
         if (s > bestScore) {
           bestScore = s;
@@ -573,7 +637,119 @@ class YoloM2Interpreter {
     }
 
     final peakType = peakCls >= 0 ? _typeForClass(peakCls, classCount) : null;
-    return _RawParseResult(dets, peak, peakType?.name ?? '-', peakFate);
+    return _RawParseResult(
+      dets,
+      peak,
+      peakType?.name ?? '-',
+      peakFate,
+      vehicles,
+    );
+  }
+
+  /// Best vehicle class at one anchor, as a frame-pixel box, or null.
+  static _VehicleDet? _vehicleAt(
+    int anchor,
+    double Function(int c, int a) at, {
+    required int classCount,
+    required int inputSize,
+    required double gain,
+    required double padX,
+    required double padY,
+    required int roiOffsetY,
+    required int frameW,
+    required int frameH,
+  }) {
+    var bestCls = -1;
+    var bestScore = vehicleThreshold;
+    for (var c = numClasses; c < classCount; c++) {
+      final s = _probability(at(4 + c, anchor));
+      if (s >= bestScore) {
+        bestScore = s;
+        bestCls = c;
+      }
+    }
+    if (bestCls < 0) return null;
+    final facing = facingForClass(bestCls, classCount);
+    if (facing == null) return null;
+
+    var cx = at(0, anchor);
+    var cy = at(1, anchor);
+    var w = at(2, anchor);
+    var h = at(3, anchor);
+    if (cx <= 1.5 && cy <= 1.5 && w <= 1.5 && h <= 1.5) {
+      cx *= inputSize;
+      cy *= inputSize;
+      w *= inputSize;
+      h *= inputSize;
+    }
+    final x1 = ((cx - w / 2 - padX) / gain).clamp(0.0, frameW - 1.0);
+    final x2 = ((cx + w / 2 - padX) / gain).clamp(0.0, frameW - 1.0);
+    final y1 = ((cy - h / 2 - padY) / gain + roiOffsetY)
+        .clamp(0.0, frameH - 1.0);
+    final y2 = ((cy + h / 2 - padY) / gain + roiOffsetY)
+        .clamp(0.0, frameH - 1.0);
+    if (x2 - x1 < 2 || y2 - y1 < 2) return null;
+    return _VehicleDet(
+      facing: facing,
+      confidence: bestScore,
+      x1: x1,
+      y1: y1,
+      x2: x2,
+      y2: y2,
+    );
+  }
+
+  /// One box per vehicle, across front and rear: YOLO can fire both on the
+  /// same car seen at an angle. Output is normalised 0-1.
+  static List<VehicleObservation> _vehicleNms(
+    List<_VehicleDet> dets, {
+    required double frameW,
+    required double frameH,
+  }) {
+    if (dets.isEmpty || frameW <= 0 || frameH <= 0) return const [];
+    final ranked = List<_VehicleDet>.of(dets)
+      ..sort((a, b) => b.confidence.compareTo(a.confidence));
+    final kept = <_VehicleDet>[];
+    for (final d in ranked) {
+      var overlaps = false;
+      for (final k in kept) {
+        if (_boxIou(d.x1, d.y1, d.x2, d.y2, k.x1, k.y1, k.x2, k.y2) >
+            vehicleIouThreshold) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) kept.add(d);
+    }
+    return [
+      for (final d in kept)
+        VehicleObservation(
+          facing: d.facing,
+          confidence: d.confidence,
+          left: (d.x1 / frameW).clamp(0.0, 1.0),
+          top: (d.y1 / frameH).clamp(0.0, 1.0),
+          right: (d.x2 / frameW).clamp(0.0, 1.0),
+          bottom: (d.y2 / frameH).clamp(0.0, 1.0),
+        ),
+    ];
+  }
+
+  static double _boxIou(
+    double ax1,
+    double ay1,
+    double ax2,
+    double ay2,
+    double bx1,
+    double by1,
+    double bx2,
+    double by2,
+  ) {
+    final iw = math.max(0.0, math.min(ax2, bx2) - math.max(ax1, bx1));
+    final ih = math.max(0.0, math.min(ay2, by2) - math.max(ay1, by1));
+    final inter = iw * ih;
+    final union =
+        (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter;
+    return union <= 0 ? 0 : inter / union;
   }
 
   /// Why a box looks like sky, dashboard/hood, or a huge fill, or null to
@@ -642,10 +818,15 @@ class YoloM2Interpreter {
     return 1 / (1 + math.exp(-x));
   }
 
-  /// Current 11-class model, or the older 8-class export.
-  /// Unknown ids are dropped so they are not reported as potholes.
+  /// Hazard type for ids 0-10 (Pass 5 and Pass 6), or the older 8-class
+  /// export. Vehicle ids 11-18 and unknown ids are null, so they are never
+  /// reported as potholes.
+  @visibleForTesting
+  static HazardType? typeForClass(int id, int classCount) =>
+      _typeForClass(id, classCount);
+
   static HazardType? _typeForClass(int id, int classCount) {
-    if (classCount == 11) {
+    if (classCount == numClasses || classCount == vehicleModelClasses) {
       return switch (id) {
         0 => HazardType.pothole,
         1 => HazardType.crack,
@@ -770,4 +951,18 @@ class _Det {
   final double confidence;
   final double x1, y1, x2, y2;
   double get area => math.max(0, x2 - x1) * math.max(0, y2 - y1);
+}
+
+class _VehicleDet {
+  const _VehicleDet({
+    required this.facing,
+    required this.confidence,
+    required this.x1,
+    required this.y1,
+    required this.x2,
+    required this.y2,
+  });
+  final VehicleFacing facing;
+  final double confidence;
+  final double x1, y1, x2, y2;
 }

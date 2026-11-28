@@ -8,6 +8,7 @@ class AppSettings {
     this.hazardAlerts = true,
     this.language = LanguagePreference.english,
     this.wrongWayDemoMode = false,
+    this.signDetection = false,
   });
 
   final bool darkMode;
@@ -19,6 +20,10 @@ class AppSettings {
   /// indoors without reversing on a real road.
   final bool wrongWayDemoMode;
 
+  /// M3: run the traffic-sign model and OCR during a drive. Off by default
+  /// while the sign model still raises false "Traffic sign" cards.
+  final bool signDetection;
+
   static const defaults = AppSettings();
 
   AppSettings copyWith({
@@ -27,6 +32,7 @@ class AppSettings {
     bool? hazardAlerts,
     LanguagePreference? language,
     bool? wrongWayDemoMode,
+    bool? signDetection,
   }) {
     return AppSettings(
       darkMode: darkMode ?? this.darkMode,
@@ -34,6 +40,7 @@ class AppSettings {
       hazardAlerts: hazardAlerts ?? this.hazardAlerts,
       language: language ?? this.language,
       wrongWayDemoMode: wrongWayDemoMode ?? this.wrongWayDemoMode,
+      signDetection: signDetection ?? this.signDetection,
     );
   }
 }

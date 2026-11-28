@@ -247,6 +247,23 @@ class TtsService {
     }
   }
 
+  /// M6: the most urgent warning. Interrupts whatever is being spoken instead
+  /// of waiting for a free slot, so it is never dropped.
+  Future<void> announceWrongWay(LanguagePreference language) async {
+    _pendingHazard = null;
+    _pendingLanguage = null;
+    _speaking = true;
+    _lastAnnounceAt = DateTime.now();
+    _lastHazardType = HazardType.wrongWay;
+    try {
+      await _ensure();
+      await _tts.stop();
+      await _announceBoth(HazardType.wrongWay, language, null, null);
+    } finally {
+      _speaking = false;
+    }
+  }
+
   /// Speaks an overspeed warning in the driver's preferred language.
   Future<void> announceOverspeed(
     LanguagePreference language, {

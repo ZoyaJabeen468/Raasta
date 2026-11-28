@@ -1,4 +1,8 @@
-"""Canonical class map for RAASTA M2 + M5 (11 classes)."""
+"""Canonical class map for RAASTA M2 + M5 + M6 (19 classes since Pass 6).
+
+Ids 0-10 are unchanged from Pass 5. Ids 11-18 are vehicle type x facing for
+M6 wrong-way: `front` = we see its front (coming toward us), `rear` = its back.
+"""
 
 
 
@@ -25,6 +29,22 @@ CLASS_NAMES = [
     "donkey",
 
     "goat",
+
+    "two_wheeler_front",
+
+    "two_wheeler_rear",
+
+    "three_wheeler_front",
+
+    "three_wheeler_rear",
+
+    "four_wheeler_front",
+
+    "four_wheeler_rear",
+
+    "heavy_front",
+
+    "heavy_rear",
 
 ]
 

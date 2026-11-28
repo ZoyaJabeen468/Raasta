@@ -7,10 +7,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../../../data/models/hazard_type.dart';
 import '../../../data/models/trip_record.dart';
 import '../../../data/services/camera_yolo_detector.dart';
-import '../../../data/services/wrong_way_service.dart';
 import '../../providers/drive_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/trips_provider.dart';
@@ -20,6 +18,7 @@ import 'widgets/drive_hud.dart';
 import 'widgets/drive_sign_card.dart';
 import 'widgets/drive_viewfinder.dart';
 import 'widgets/trip_summary_sheet.dart';
+import 'widgets/wrong_way_overlay.dart';
 
 /// Live drive: camera viewfinder, GPS HUD, spoken hazard / speed alerts.
 class DriveScreen extends StatefulWidget {
@@ -88,6 +87,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
       voiceEnabled: settings.voiceAlerts,
       hazardAlerts: settings.hazardAlerts,
       wrongWayDemoMode: settings.wrongWayDemoMode,
+      signDetection: settings.signDetection,
     );
     _drive = drive..addListener(_onDriveChanged);
     await drive.start();
@@ -297,6 +297,14 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            Positioned.fill(
+              child: WrongWayOverlay(
+                active: drive.wrongWayActive,
+                acknowledged: drive.wrongWayAcknowledged,
+                demo: drive.wrongWayDemoMode,
+                onAcknowledge: drive.acknowledgeWrongWay,
+              ),
+            ),
           ],
         ),
       ),
@@ -319,10 +327,10 @@ class _DriveCenterChips extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (drive.wrongWayConfirmSeconds != null &&
-                drive.activeAlert?.event?.type != HazardType.wrongWay) ...[
+            if (drive.wrongWaySecondsLeft != null &&
+                !drive.wrongWayActive) ...[
               _WrongWayProgressChip(
-                seconds: drive.wrongWayConfirmSeconds!,
+                seconds: drive.wrongWaySecondsLeft!,
                 demo: drive.wrongWayDemoMode,
               ),
             ],
@@ -336,7 +344,7 @@ class _DriveCenterChips extends StatelessWidget {
                 info: detector.debugInfo,
               ),
             ],
-            if (kDebugMode) ...[
+            if (kDebugMode && drive.signDetectionEnabled) ...[
               const SizedBox(height: 8),
               _AiDebugChip(
                 label: drive.signDebugLabel,
@@ -362,10 +370,8 @@ class _WrongWayProgressChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final need = demo
-        ? WrongWayService.demoConfirmFor.inSeconds
-        : WrongWayService.confirmFor.inSeconds;
-    final left = (need - seconds).clamp(0, need);
+    // [seconds] already includes any cooldown, so it never sticks at 0 s.
+    final left = seconds;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -383,7 +389,7 @@ class _WrongWayProgressChip extends StatelessWidget {
             child: Text(
               demo
                   ? 'Wrong-way demo · alert in ${left}s'
-                  : 'Checking direction · ${left}s',
+                  : 'Vehicles facing you · confirming ${left}s',
               style: GoogleFonts.dmSans(
                 color: Colors.white,
                 fontSize: 13,

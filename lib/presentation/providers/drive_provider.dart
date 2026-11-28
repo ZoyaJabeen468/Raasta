@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -10,10 +11,12 @@ import '../../data/models/hazard_type.dart';
 import '../../data/models/language_preference.dart';
 import '../../data/models/traffic_sign.dart';
 import '../../data/models/trip_record.dart';
+import '../../data/models/vehicle_observation.dart';
 import '../../data/services/camera_yolo_detector.dart';
 import '../../data/services/gps_service.dart';
 import '../../data/services/hazard_detector.dart';
 import '../../data/services/sign_detector.dart';
+import '../../data/services/traffic_flow_estimator.dart';
 import '../../data/services/tts_service.dart';
 import '../../data/services/wrong_way_service.dart';
 import '../screens/drive/models/drive_alert.dart';
@@ -41,21 +44,29 @@ class DriveProvider extends ChangeNotifier {
     TtsService? tts,
     GpsService? gps,
     WrongWayService? wrongWay,
+    TrafficFlowEstimator? trafficFlow,
     SignDetector? signs,
     Random? random,
+    VoidCallback? haptic,
   }) : _detector = detector ?? SimulatedHazardDetector(),
        _tts = tts ?? TtsService(),
        _gps = gps ?? GpsService(),
        _wrongWay = wrongWay ?? WrongWayService(),
+       _flow = trafficFlow ?? TrafficFlowEstimator(),
        _signs = signs ?? SignDetector(),
-       _random = random ?? Random();
+       _random = random ?? Random(),
+       _haptic = haptic ?? _defaultHaptic;
 
   final HazardDetector _detector;
   final SignDetector _signs;
   final TtsService _tts;
   final GpsService _gps;
   final WrongWayService _wrongWay;
+  final TrafficFlowEstimator _flow;
   final Random _random;
+  final VoidCallback _haptic;
+
+  static void _defaultHaptic() => unawaited(HapticFeedback.heavyImpact());
 
   /// Fallback until a speed-limit sign is confirmed this trip.
   static const defaultSpeedLimitKph = 60;
@@ -105,6 +116,7 @@ class DriveProvider extends ChangeNotifier {
   bool _settingsVoicePreferred = true;
   bool _hazardAlerts = true;
   bool _wrongWayDemo = false;
+  bool _signDetection = false;
   bool _pausedBySystem = false;
   DriveStatus? _resumeStatus;
   double? _lastHeadingDegrees;
@@ -114,7 +126,9 @@ class DriveProvider extends ChangeNotifier {
   final Map<HazardType, int> _counts = {};
   DriveAlert? _activeAlert;
   final List<DriveAlert> _alertQueue = [];
-  int? _wrongWayConfirmSeconds;
+  int? _wrongWaySecondsLeft;
+  bool _wrongWayActive = false;
+  TrafficFlowReading _flowReading = TrafficFlowReading.none;
 
   LanguagePreference _language = LanguagePreference.english;
 
@@ -133,8 +147,19 @@ class DriveProvider extends ChangeNotifier {
   bool get hazardAlertsEnabled => _hazardAlerts;
   DriveAlert? get activeAlert => _activeAlert;
   bool get wrongWayDemoMode => _wrongWayDemo;
-  /// Seconds into M6 confirm window (demo or real), for HUD progress.
-  int? get wrongWayConfirmSeconds => _wrongWayConfirmSeconds;
+  bool get signDetectionEnabled => _signDetection;
+  /// Seconds until an M6 warning can fire (demo or real), for the HUD chip.
+  int? get wrongWaySecondsLeft => _wrongWaySecondsLeft;
+
+  /// M6 FE-5: a confirmed wrong-way warning is on screen.
+  bool get wrongWayActive => _wrongWayActive;
+
+  /// The driver tapped the warning: show the compact banner, no voice.
+  bool get wrongWayAcknowledged => _wrongWay.isAcknowledged;
+
+  /// M6 FE-2: latest traffic-flow judgement from the camera.
+  TrafficFlowReading get trafficFlow => _flowReading;
+
   bool get usingRealtimeModel {
     final d = _detector;
     return d is CameraYoloHazardDetector && d.usingRealtimeModel;
@@ -223,7 +248,9 @@ class DriveProvider extends ChangeNotifier {
     required bool voiceEnabled,
     bool hazardAlerts = true,
     bool wrongWayDemoMode = false,
+    bool signDetection = false,
   }) async {
+    _signDetection = signDetection;
     _language = language;
     _settingsVoicePreferred = voiceEnabled;
     _hazardAlerts = hazardAlerts;
@@ -284,6 +311,9 @@ class DriveProvider extends ChangeNotifier {
     await _detector.start();
     await _detectionSub?.cancel();
     _detectionSub = _detector.detections.listen(_onDetection);
+    final d = _detector;
+    // M6: vehicle facing from the same camera model (Pass 6 only).
+    if (d is CameraYoloHazardDetector) d.onVehicles = addVehicleFrame;
     await _startSignDetection();
     notifyListeners();
   }
@@ -294,6 +324,8 @@ class DriveProvider extends ChangeNotifier {
     _signSub = null;
     await _signReadingSub?.cancel();
     _signReadingSub = null;
+    // Settings → Traffic sign detection. Off: no sign model, OCR or cards.
+    if (!_signDetection) return;
     final d = _detector;
     if (d is! CameraYoloHazardDetector) return;
     if (!await _signs.start()) return;
@@ -374,7 +406,10 @@ class DriveProvider extends ChangeNotifier {
     _ticker?.cancel();
     _ticker = null;
     final d = _detector;
-    if (d is CameraYoloHazardDetector) d.onFrameTap = null;
+    if (d is CameraYoloHazardDetector) {
+      d.onFrameTap = null;
+      d.onVehicles = null;
+    }
     await _signSub?.cancel();
     _signSub = null;
     await _signReadingSub?.cancel();
@@ -463,7 +498,7 @@ class DriveProvider extends ChangeNotifier {
     _counts.clear();
     _activeAlert = null;
     _alertQueue.clear();
-    _wrongWayConfirmSeconds = null;
+    _wrongWaySecondsLeft = null;
     _startedAt = null;
     _lastOverspeedVoiceAt = null;
     _stationarySince = null;
@@ -478,6 +513,9 @@ class DriveProvider extends ChangeNotifier {
     _speedLimitKph = defaultSpeedLimitKph;
     _wrongWay.reset();
     _wrongWay.demoForceConflict = _wrongWayDemo;
+    _flow.reset();
+    _flowReading = TrafficFlowReading.none;
+    _wrongWayActive = false;
   }
 
   void _onGpsSample(GpsSample sample) {
@@ -539,38 +577,72 @@ class DriveProvider extends ChangeNotifier {
     required bool headingAccurate,
   }) {
     if (_status != DriveStatus.running) {
-      _wrongWayConfirmSeconds = null;
+      _wrongWaySecondsLeft = null;
       return;
     }
 
     final now = DateTime.now();
-    final shouldAlert = _wrongWay.tick(
-      tripActive: true,
-      speedKph: _speedKph,
+    _flowReading = _flow.read(now);
+    final update = _wrongWay.tick(
       now: now,
+      speedKph: _speedKph,
+      speedReliable: _usingGps,
+      flow: _flowReading.flow,
       headingDegrees: headingDegrees,
       headingAccurate: headingAccurate,
     );
-    _wrongWayConfirmSeconds = _wrongWay.conflictElapsedSeconds(now);
+    _wrongWaySecondsLeft = _wrongWay.secondsUntilAlert(now);
 
-    if (!shouldAlert) return;
-
-    final event = HazardEvent(
-      type: HazardType.wrongWay,
-      at: now,
-      confidence: 1,
-      speedKph: _speedKph,
-    );
-    _events.add(event);
-    _counts[HazardType.wrongWay] = (_counts[HazardType.wrongWay] ?? 0) + 1;
-    _wrongWayConfirmSeconds = null;
-
-    if (!_hazardAlerts) return;
-
-    _enqueueAlert(DriveAlert.hazard(event));
-    if (voiceEnabled) {
-      unawaited(_tts.announceHazard(HazardType.wrongWay, _language));
+    if (update.turned) {
+      // New road after a turn: old sightings say nothing about it.
+      _flow.reset();
+      _flowReading = TrafficFlowReading.none;
     }
+    if (update.cleared) _wrongWayActive = false;
+
+    if (update.confirmed) {
+      // Demo events are shown and spoken but never saved as real history.
+      if (!_wrongWayDemo) {
+        _events.add(
+          HazardEvent(
+            type: HazardType.wrongWay,
+            at: now,
+            confidence: 1,
+            speedKph: _speedKph,
+          ),
+        );
+        _counts[HazardType.wrongWay] =
+            (_counts[HazardType.wrongWay] ?? 0) + 1;
+      }
+      if (!_hazardAlerts) return;
+      _wrongWayActive = true;
+      _warnWrongWay();
+      return;
+    }
+
+    if (update.repeatVoice && _wrongWayActive) _warnWrongWay();
+  }
+
+  void _warnWrongWay() {
+    _haptic();
+    if (voiceEnabled) unawaited(_tts.announceWrongWay(_language));
+  }
+
+  /// M6 FE-1: one inference worth of vehicles from the camera model.
+  void addVehicleFrame(VehicleFrame frame) {
+    if (_status != DriveStatus.running) return;
+    _flow.add(frame);
+  }
+
+  /// The driver tapped the wrong-way warning.
+  /// Voice stops and the full-screen warning shrinks to a banner; in demo
+  /// mode the warning ends.
+  void acknowledgeWrongWay() {
+    if (!_wrongWayActive) return;
+    _wrongWay.acknowledge();
+    _wrongWayActive = _wrongWay.isActive;
+    unawaited(_tts.stop());
+    notifyListeners();
   }
 
   void _handleOverspeedLogic() {
@@ -616,9 +688,12 @@ class DriveProvider extends ChangeNotifier {
 
   Future<void> _autoEnd() async {
     if (_status != DriveStatus.running) return;
-    _autoEnded = true;
     final trip = await stop();
+    // Raise the flag only once the trip exists. stop() notifies on its own
+    // way out; with the flag already up, DriveScreen took a null trip,
+    // closed without a summary, and the trip was lost.
     _completedTrip = trip;
+    _autoEnded = true;
     notifyListeners();
   }
 
@@ -802,7 +877,10 @@ class DriveProvider extends ChangeNotifier {
     _signReadingSub?.cancel();
     _signCardTimer?.cancel();
     final d = _detector;
-    if (d is CameraYoloHazardDetector) d.onFrameTap = null;
+    if (d is CameraYoloHazardDetector) {
+      d.onFrameTap = null;
+      d.onVehicles = null;
+    }
     _signs.dispose();
     _gpsSub?.cancel();
     _ticker?.cancel();
