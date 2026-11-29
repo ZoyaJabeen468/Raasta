@@ -59,6 +59,10 @@ class CameraYoloHazardDetector extends ChangeNotifier
   static const _animalStreak = 2;
   static const _personStreak = 1;
 
+  /// An animal seen in only one frame must be at least this sure (C2).
+  /// Below it, two frames are needed, so a single false box stays silent.
+  static const animalSingleFrameConfidence = 0.80;
+
   static const _minBoxHoldMs = 1600;
   static const _maxBoxHoldMs = 4000;
 
@@ -73,8 +77,10 @@ class CameraYoloHazardDetector extends ChangeNotifier
   static const _matchCenter = 0.16;
   static const _maxMissed = 4;
   static const _maxMissedAnnounced = 20;
-  static const _maxTracks = 8;
-  static const _maxOverlayBoxes = 3;
+  static const _maxTracks = 12;
+
+  /// Boxes drawn at once. Three hid hazards when several were in view (A5).
+  static const maxOverlayBoxes = 8;
   static const _stoppedKph = 4.0;
   static const _memoryHoldMoving = Duration(seconds: 12);
   static const _memoryHoldStopped = Duration(seconds: 90);
@@ -109,7 +115,7 @@ class CameraYoloHazardDetector extends ChangeNotifier
       final c = _alertPriority(b).compareTo(_alertPriority(a));
       return c != 0 ? c : b.confidence.compareTo(a.confidence);
     });
-    return held.take(_maxOverlayBoxes).toList();
+    return held.take(maxOverlayBoxes).toList();
   }
 
   @override
@@ -221,7 +227,8 @@ class CameraYoloHazardDetector extends ChangeNotifier
       }
       final fps = _frameMs == 0 ? 0 : 1000 / _frameMs;
       debugInfo = 'top box: ${postResult.peakFate} · '
-          'kept ${hits.length} · ${fps.toStringAsFixed(1)} fps';
+          'kept ${hits.length} · ${fps.toStringAsFixed(1)} fps · '
+          '${_worker.accelerator} ${_worker.timing}';
 
       if (_lastDebugLog == null ||
           now.difference(_lastDebugLog!) > const Duration(seconds: 3)) {
@@ -232,25 +239,14 @@ class CameraYoloHazardDetector extends ChangeNotifier
         );
       }
 
-      final gated = [
-        for (final h in hits)
-          if (h.hasBox &&
-              h.confidence >=
-                  YoloM2Interpreter.thresholdFor(
-                    h.type,
-                    areaFrac: (h.right! - h.left!) * (h.bottom! - h.top!),
-                  ))
-            h,
-      ];
-      _updateTracks(gated, now);
-      _refreshMemory(gated, now);
+      _trackHits(hits, now);
       notifyListeners();
       _boxHoldTimer?.cancel();
       _boxHoldTimer = Timer(_boxHold + const Duration(milliseconds: 50), () {
         _pruneTracks(DateTime.now());
         if (!_controller.isClosed) notifyListeners();
       });
-      _maybeAnnounce(now);
+      _emitConfirmed(now);
     } catch (e, st) {
       debugPrint('YOLO frame error: $e\n$st');
     } finally {
@@ -305,6 +301,28 @@ class CameraYoloHazardDetector extends ChangeNotifier
     super.dispose();
   }
 
+  void _trackHits(List<HazardDetection> hits, DateTime now) {
+    final gated = [
+      for (final h in hits)
+        if (h.hasBox &&
+            h.confidence >=
+                YoloM2Interpreter.thresholdFor(
+                  h.type,
+                  areaFrac: (h.right! - h.left!) * (h.bottom! - h.top!),
+                ))
+          h,
+    ];
+    _updateTracks(gated, now);
+    _refreshMemory(gated, now);
+  }
+
+  /// One inference worth of model hits, without the camera. Tests only.
+  @visibleForTesting
+  void debugProcessHits(List<HazardDetection> hits, DateTime now) {
+    _trackHits(List.of(hits), now);
+    _emitConfirmed(now);
+  }
+
   void _updateTracks(List<HazardDetection> hits, DateTime now) {
     hits.sort((a, b) => b.confidence.compareTo(a.confidence));
     final used = <int>{};
@@ -329,7 +347,7 @@ class CameraYoloHazardDetector extends ChangeNotifier
       if (bestIdx >= 0) {
         used.add(bestIdx);
         _tracks[bestIdx].observe(h, now);
-        if (_bestMemory(h) != null) _tracks[bestIdx].announced = true;
+        if (_bestMemory(h) != null) _tracks[bestIdx].counted = true;
       } else if (_tracks.length < _maxTracks) {
         used.add(_tracks.length);
         _tracks.add(
@@ -338,7 +356,7 @@ class CameraYoloHazardDetector extends ChangeNotifier
             type: h.type,
             hit: h,
             at: now,
-            announced: _bestMemory(h) != null,
+            counted: _bestMemory(h) != null,
           ),
         );
       }
@@ -352,7 +370,7 @@ class CameraYoloHazardDetector extends ChangeNotifier
 
   void _pruneTracks(DateTime now) {
     _tracks.removeWhere((t) {
-      if (t.announced) {
+      if (t.counted) {
         return t.missed > _maxMissedAnnounced ||
             now.difference(t.lastSeen) > _memoryHold;
       }
@@ -368,13 +386,13 @@ class CameraYoloHazardDetector extends ChangeNotifier
     final claimed = <int>{};
     for (final h in hits) {
       var bestIdx = -1;
-      var bestD = _matchCenter;
+      var bestD = double.infinity;
       for (var i = 0; i < _memory.length; i++) {
         if (claimed.contains(i)) continue;
         final m = _memory[i];
         if (!_sameTrackFamily(m.type, h.type)) continue;
         final d = m.distanceTo(h);
-        if (d < bestD) {
+        if (d < m.matchRadius && d < bestD) {
           bestD = d;
           bestIdx = i;
         }
@@ -387,11 +405,11 @@ class CameraYoloHazardDetector extends ChangeNotifier
 
   _AlertMemory? _bestMemory(HazardDetection h) {
     _AlertMemory? best;
-    var bestD = _matchCenter;
+    var bestD = double.infinity;
     for (final m in _memory) {
       if (!_sameTrackFamily(m.type, h.type)) continue;
       final d = m.distanceTo(h);
-      if (d < bestD) {
+      if (d < m.matchRadius && d < bestD) {
         bestD = d;
         best = m;
       }
@@ -399,14 +417,27 @@ class CameraYoloHazardDetector extends ChangeNotifier
     return best;
   }
 
-  void _maybeAnnounce(DateTime now) {
+  /// Every newly confirmed hazard is emitted once, so the trip log counts all
+  /// of them (A8). Only the most urgent road and life hazard may speak, with
+  /// the number of the same hazard in view ("3 potholes ahead", A6); the rest
+  /// are counted silently.
+  void _emitConfirmed(DateTime now) {
+    final fresh = <_HazardTrack>[];
+    for (final t in _tracks) {
+      if (t.counted || !_readyToAnnounce(t)) continue;
+      if (_bestMemory(t.toDetection()) != null) {
+        t.counted = true;
+        continue;
+      }
+      fresh.add(t);
+    }
+    if (fresh.isEmpty) return;
+
     _HazardTrack? road;
     _HazardTrack? life;
     var roadScore = -1.0e9;
     var lifeScore = -1.0e9;
-    for (final t in _tracks) {
-      if (t.announced || _bestMemory(t.toDetection()) != null) continue;
-      if (!_readyToAnnounce(t)) continue;
+    for (final t in fresh) {
       final lastClass = _lastAlertAt[t.type.name];
       if (lastClass != null && now.difference(lastClass) < _classCooldown) {
         continue;
@@ -420,7 +451,6 @@ class CameraYoloHazardDetector extends ChangeNotifier
         life = t;
       }
     }
-
     if (life != null &&
         _lastLifeSlotAt != null &&
         now.difference(_lastLifeSlotAt!) < _slotCooldown) {
@@ -433,31 +463,55 @@ class CameraYoloHazardDetector extends ChangeNotifier
     }
 
     // Life first so the person/animal card and voice lead.
-    _emitTrack(life, now);
-    _emitTrack(road, now);
+    if (life != null) _emitTrack(life, now, speak: true);
+    if (road != null) _emitTrack(road, now, speak: true);
+    for (final t in fresh) {
+      if (!identical(t, life) && !identical(t, road)) {
+        _emitTrack(t, now, speak: false);
+      }
+    }
   }
 
-  void _emitTrack(_HazardTrack? track, DateTime now) {
-    if (track == null || _controller.isClosed) return;
-    track.announced = true;
-    _lastAlertAt[track.type.name] = now;
-    if (track.type.isRoadHazard) _lastRoadSlotAt = now;
-    if (track.type.isLifeHazard) _lastLifeSlotAt = now;
-    final det = track.toDetection();
-    final existing = _bestMemory(det);
-    if (existing != null) {
-      existing.remember(det, now);
-    } else {
-      _memory.add(_AlertMemory.fromDetection(det, now));
+  /// Hazards of [type] seen in this frame that are confirmed or counted.
+  int _groupSize(HazardType type) {
+    var n = 0;
+    for (final t in _tracks) {
+      if (t.type == type && t.missed == 0 && (t.counted || _readyToAnnounce(t))) {
+        n++;
+      }
     }
+    return math.max(1, n);
+  }
+
+  void _emitTrack(_HazardTrack track, DateTime now, {required bool speak}) {
+    if (_controller.isClosed) return;
+    track.counted = true;
+    if (speak) {
+      _lastAlertAt[track.type.name] = now;
+      if (track.type.isRoadHazard) _lastRoadSlotAt = now;
+      if (track.type.isLifeHazard) _lastLifeSlotAt = now;
+    }
+    final det = track.toDetection(
+      announce: speak,
+      groupCount: speak ? _groupSize(track.type) : 1,
+    );
+    // Its own entry: two hazards confirmed in the same frame must not share
+    // one memory, or the first would be counted again when seen next.
+    _memory.add(_AlertMemory.fromDetection(det, now));
     _controller.add(det);
     debugPrint(
-      'YOLO alert ${track.type.name} conf='
-      '${track.confidence.toStringAsFixed(2)} hits=${track.hits}',
+      'YOLO ${speak ? "alert" : "count"} ${track.type.name} conf='
+      '${track.confidence.toStringAsFixed(2)} hits=${track.hits} '
+      'group=${det.groupCount}',
     );
   }
 
   static bool _readyToAnnounce(_HazardTrack t) {
+    if (YoloM2Interpreter.isAnimal(t.type)) {
+      // C2: two frames, unless one frame is very sure.
+      return t.hits >= _animalStreak ||
+          t.confidence >= animalSingleFrameConfidence;
+    }
     if (t.hits >= _confirmNeed(t.type)) return true;
     // One strong frame is enough when the overlay already locked on.
     if (t.hits >= 1 && t.confidence >= 0.48) return true;
@@ -501,6 +555,7 @@ class _AlertMemory {
     required this.type,
     required this.cx,
     required this.cy,
+    required this.size,
     required this.lastSeen,
   });
 
@@ -509,14 +564,29 @@ class _AlertMemory {
       type: hit.type,
       cx: (hit.left! + hit.right!) / 2,
       cy: (hit.top! + hit.bottom!) / 2,
+      size: _sizeOf(hit),
       lastSeen: at,
     );
   }
 
+  /// Smallest and largest "same hazard" distance (A7).
+  static const minRadius = 0.05;
+  static const maxRadius = CameraYoloHazardDetector._matchCenter;
+
   HazardType type;
   double cx;
   double cy;
+
+  /// Longer box side, 0-1.
+  double size;
   DateTime lastSeen;
+
+  static double _sizeOf(HazardDetection hit) =>
+      math.max(hit.right! - hit.left!, hit.bottom! - hit.top!);
+
+  /// Small far hazards side by side stay separate; big near ones, which move
+  /// more between frames, still match.
+  double get matchRadius => (size * 0.75).clamp(minRadius, maxRadius);
 
   double distanceTo(HazardDetection hit) {
     final hx = (hit.left! + hit.right!) / 2;
@@ -530,6 +600,7 @@ class _AlertMemory {
     type = hit.type;
     cx = (hit.left! + hit.right!) / 2;
     cy = (hit.top! + hit.bottom!) / 2;
+    size = _sizeOf(hit);
     lastSeen = at;
   }
 }
@@ -540,7 +611,7 @@ class _HazardTrack {
     required this.type,
     required HazardDetection hit,
     required DateTime at,
-    this.announced = false,
+    this.counted = false,
   }) : left = hit.left!,
        top = hit.top!,
        right = hit.right!,
@@ -562,9 +633,11 @@ class _HazardTrack {
   int hits = 1;
   int missed = 0;
   DateTime lastSeen;
-  bool announced = false;
 
-  HazardDetection toDetection() {
+  /// Already emitted (and so counted in the trip log) once.
+  bool counted = false;
+
+  HazardDetection toDetection({bool announce = true, int groupCount = 1}) {
     return HazardDetection(
       type: type,
       confidence: confidence,
@@ -574,6 +647,8 @@ class _HazardTrack {
       top: top,
       right: right,
       bottom: bottom,
+      announce: announce,
+      groupCount: groupCount,
     );
   }
 

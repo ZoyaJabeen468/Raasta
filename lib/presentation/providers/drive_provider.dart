@@ -15,6 +15,7 @@ import '../../data/models/vehicle_observation.dart';
 import '../../data/services/camera_yolo_detector.dart';
 import '../../data/services/gps_service.dart';
 import '../../data/services/hazard_detector.dart';
+import '../../data/services/road_zone.dart';
 import '../../data/services/sign_detector.dart';
 import '../../data/services/traffic_flow_estimator.dart';
 import '../../data/services/tts_service.dart';
@@ -516,6 +517,7 @@ class DriveProvider extends ChangeNotifier {
     _flow.reset();
     _flowReading = TrafficFlowReading.none;
     _wrongWayActive = false;
+    _crowdUntil = null;
   }
 
   void _onGpsSample(GpsSample sample) {
@@ -727,19 +729,45 @@ class DriveProvider extends ChangeNotifier {
       _updateWakelock();
     }
 
+    final now = DateTime.now();
     final eta = _etaSeconds(detection.range);
+
+    // People and animals (T4): where they stand, how close, crowd or not.
+    var life = LifeAlert.normal;
+    if (detection.type.isLifeHazard) {
+      life = RoadZone.decide(
+        type: detection.type,
+        placement: RoadZone.placementOf(detection),
+        range: detection.range,
+        etaSeconds: eta,
+        speedKph: _speedKph,
+        groupCount: detection.groupCount,
+        confidence: detection.confidence,
+        crowdInView: _crowdUntil != null && now.isBefore(_crowdUntil!),
+      );
+      if (life == LifeAlert.crowd) _crowdUntil = now.add(crowdHold);
+    }
+
     final event = HazardEvent(
       type: detection.type,
-      at: DateTime.now(),
+      at: now,
       confidence: detection.confidence,
       speedKph: _speedKph,
       range: detection.range,
       etaSeconds: eta,
+      groupCount: detection.groupCount,
+      roadside: life == LifeAlert.roadside,
+      urgent: life == LifeAlert.urgent,
+      crowd: life == LifeAlert.crowd,
     );
+    // Every confirmed hazard counts for the trip log (A8), spoken or not.
     _events.add(event);
     _counts[detection.type] = (_counts[detection.type] ?? 0) + 1;
 
-    if (!_hazardAlerts) {
+    // Silent ones were counted only: voice cooldown, another hazard has the
+    // slot, a roadside one at low speed, or a weak box inside a crowd. The
+    // camera boxes still show them.
+    if (!_hazardAlerts || !detection.announce || life == LifeAlert.silent) {
       notifyListeners();
       return;
     }
@@ -754,10 +782,19 @@ class DriveProvider extends ChangeNotifier {
           _language,
           range: detection.range,
           etaSeconds: eta,
+          count: detection.groupCount,
+          roadside: event.roadside,
+          urgent: event.urgent,
+          crowd: event.crowd,
         ),
       );
     }
   }
+
+  /// After a "Crowd ahead" warning, single people need 80% confidence to
+  /// speak for this long (SRS: fewer false alarms in crowded areas).
+  static const crowdHold = Duration(seconds: 10);
+  DateTime? _crowdUntil;
 
   /// Band plus GPS speed, not a measured range. Null when nearly stopped.
   int? _etaSeconds(HazardRange? range) {

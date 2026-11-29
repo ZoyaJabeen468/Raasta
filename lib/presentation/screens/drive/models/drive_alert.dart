@@ -65,6 +65,8 @@ class DriveAlert {
     if (kind == DriveAlertKind.sign) return 45;
     final type = event?.type;
     if (type == null) return 0;
+    // A close person / animal on the road beats any other hazard card.
+    if (event!.urgent) return 98;
     return switch (type) {
       HazardType.wrongWay => 100,
       HazardType.person => 95,
@@ -94,6 +96,9 @@ class DriveAlert {
     }
     final type = event?.type;
     if (type == HazardType.wrongWay) return 'DANGER';
+    if (event?.urgent == true) return 'DANGER';
+    if (event?.crowd == true) return 'CROWD';
+    if (event?.roadside == true) return 'ROADSIDE';
     if (type != null && type.isLifeHazard) return 'WATCH';
     if (type == HazardType.speedBump) return 'SLOW';
     if (type == HazardType.crack) return 'NOTE';
@@ -117,6 +122,7 @@ class DriveAlert {
     }
     final type = event!.type;
     if (type == HazardType.wrongWay) return AppColors.alert;
+    if (event!.urgent) return AppColors.alert;
     return type.color;
   }
 

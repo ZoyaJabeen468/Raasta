@@ -122,8 +122,14 @@ class YoloM2Interpreter {
   static const animalThreshold = 0.58;
   static const iouThreshold = 0.45;
 
-  /// Full frame. Cropping the top used to shift boxes off the real object.
-  static const lowerRoiFraction = 1.0;
+  /// Top share of the upright frame the model never sees: sky and treetops
+  /// (T2 / B5). The road part then fills more of the model input, so far
+  /// hazards look about a third bigger. Boxes are mapped back to the full
+  /// frame through `roiOffsetY`.
+  static const roadTopCut = 0.35;
+
+  /// Lower share of the frame that is scanned.
+  static const lowerRoiFraction = 1.0 - roadTopCut;
   /// Crowd / large puddle boxes used to die at 0.28.
   static const maxBoxAreaFraction = 0.42;
   static const minBoxAreaFraction = 0.00055;
@@ -177,10 +183,36 @@ class YoloM2Interpreter {
 
   IsolateInterpreter? _isolateRunner;
 
-  InterpreterOptions _options() {
+  /// Accelerator to try first (T2 / A1): `xnnpack` (default), `gpu` or `cpu`.
+  /// Set at build time for phone tests, e.g.
+  /// `flutter build apk --profile --dart-define=RAASTA_ACCEL=gpu`.
+  /// If it fails to load, the model falls back to plain CPU.
+  static const accelRequest =
+      String.fromEnvironment('RAASTA_ACCEL', defaultValue: 'xnnpack');
+
+  /// CPU threads. `--dart-define=RAASTA_THREADS=6` to try more.
+  static const threadCount =
+      int.fromEnvironment('RAASTA_THREADS', defaultValue: 4);
+
+  /// What the model actually runs on after [load].
+  String accelerator = 'cpu';
+
+  InterpreterOptions _options([String accel = 'cpu']) {
     // Keep creation on the platform thread. A delegate created here and then
     // invoked from another isolate can abort the process on some phones.
-    return InterpreterOptions()..threads = 4;
+    final options = InterpreterOptions()..threads = threadCount;
+    if (accel == 'xnnpack') {
+      options.addDelegate(
+        XNNPackDelegate(options: XNNPackDelegateOptions(numThreads: threadCount)),
+      );
+    } else if (accel == 'gpu') {
+      options.addDelegate(
+        GpuDelegateV2(
+          options: GpuDelegateOptionsV2(isPrecisionLossAllowed: true),
+        ),
+      );
+    }
+    return options;
   }
 
   void _captureShapes() {
@@ -205,7 +237,8 @@ class YoloM2Interpreter {
     final layout = _nchw ? 'NCHW' : 'NHWC';
     lastDebug =
         'loaded in=$_inShape out=$_outShape size=$_inputSize $layout '
-        'C=${classCount ?? "?"} (expected $supportedClassCounts)';
+        'C=${classCount ?? "?"} (expected $supportedClassCounts) '
+        'accel=$accelerator threads=$threadCount';
     debugPrint('YoloM2 $lastDebug');
     if (classCount == null) {
       debugPrint(
@@ -242,17 +275,34 @@ class YoloM2Interpreter {
     if (_ready) return true;
     if (kIsWeb) return false;
     try {
-      _interpreter = await Interpreter.fromAsset(assetPath, options: _options());
-      _interpreter!.allocateTensors();
+      for (final accel in {accelRequest, 'cpu'}) {
+        try {
+          final interpreter = await Interpreter.fromAsset(
+            assetPath,
+            options: _options(accel),
+          );
+          interpreter.allocateTensors();
+          _interpreter = interpreter;
+          accelerator = accel;
+          break;
+        } catch (e) {
+          debugPrint('YoloM2 $accel unavailable, trying the next: $e');
+        }
+      }
+      if (_interpreter == null) throw StateError('model failed to load');
       _captureShapes();
-      try {
-        _isolateRunner = await IsolateInterpreter.create(
-          address: _interpreter!.address,
-          debugName: 'raasta-yolo',
-        );
-      } catch (e) {
-        debugPrint('YoloM2 background runner unavailable: $e');
-        _isolateRunner = null;
+      // The GPU delegate is tied to the thread that created it, so it runs on
+      // this isolate; CPU and XNNPack run in the background isolate.
+      if (accelerator != 'gpu') {
+        try {
+          _isolateRunner = await IsolateInterpreter.create(
+            address: _interpreter!.address,
+            debugName: 'raasta-yolo',
+          );
+        } catch (e) {
+          debugPrint('YoloM2 background runner unavailable: $e');
+          _isolateRunner = null;
+        }
       }
       _ready = true;
       _logLoaded();

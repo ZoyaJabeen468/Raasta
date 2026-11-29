@@ -55,10 +55,19 @@ class HazardDetection {
     this.top,
     this.right,
     this.bottom,
+    this.announce = true,
+    this.groupCount = 1,
   });
 
   final HazardType type;
   final double confidence;
+
+  /// False = count it for the trip log but do not show a card or speak
+  /// (voice cooldown, or another hazard took the voice slot).
+  final bool announce;
+
+  /// How many hazards of this type are in view together ("3 potholes ahead").
+  final int groupCount;
 
   /// Unused for live YOLO. Kept so older callers compile.
   final double? distanceMeters;
