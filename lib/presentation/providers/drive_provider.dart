@@ -81,12 +81,18 @@ class DriveProvider extends ChangeNotifier {
   /// M3: don't speak a sign right after an overspeed warning.
   static const signAfterOverspeedGap = Duration(seconds: 6);
 
+  /// M3 text: skip a text phrase when the sign model showed the same sign
+  /// this recently (e.g. a STOP sign read both ways).
+  static const textSameSignWindow = Duration(seconds: 15);
+
   StreamSubscription<HazardDetection>? _detectionSub;
   StreamSubscription<SignDetection>? _signSub;
   StreamSubscription<SignDetection>? _signReadingSub;
+  StreamSubscription<TextSignReading>? _textSignSub;
   Timer? _signCardTimer;
   SignDetection? _lastSign;
   SignDetection? _visibleSign;
+  TextSignReading? _visibleTextSign;
   StreamSubscription<GpsSample>? _gpsSub;
   Timer? _ticker;
   DateTime? _startedAt;
@@ -148,6 +154,10 @@ class DriveProvider extends ChangeNotifier {
 
   /// Sign shown on the Drive card; cleared after [signCardDuration].
   SignDetection? get visibleSign => _visibleSign;
+
+  /// English sign text shown on the Drive card when no model sign is
+  /// showing; cleared after [signCardDuration].
+  TextSignReading? get visibleTextSign => _visibleTextSign;
 
   /// Spoken alerts follow the voice setting and the in-session mute.
   /// Text-to-speech does not need the microphone.
@@ -291,11 +301,14 @@ class DriveProvider extends ChangeNotifier {
     _signSub = null;
     await _signReadingSub?.cancel();
     _signReadingSub = null;
+    await _textSignSub?.cancel();
+    _textSignSub = null;
     final d = _detector;
     if (d is! CameraYoloHazardDetector) return;
     if (!await _signs.start()) return;
     _signSub = _signs.detections.listen(_onSign);
     _signReadingSub = _signs.readings.listen(_onSignReading);
+    _textSignSub = _signs.textSigns.listen(_onTextSign);
     d.onFrameTap = _signs.onCameraFrame;
   }
 
@@ -375,8 +388,11 @@ class DriveProvider extends ChangeNotifier {
     _signSub = null;
     await _signReadingSub?.cancel();
     _signReadingSub = null;
+    await _textSignSub?.cancel();
+    _textSignSub = null;
     _signCardTimer?.cancel();
     _visibleSign = null;
+    _visibleTextSign = null;
     await _signs.stop();
     await _detector.stop();
     await _gps.stop();
@@ -458,6 +474,7 @@ class DriveProvider extends ChangeNotifier {
     _signCardTimer?.cancel();
     _lastSign = null;
     _visibleSign = null;
+    _visibleTextSign = null;
     _speedLimitKph = defaultSpeedLimitKph;
     _wrongWay.reset();
     _wrongWay.demoForceConflict = _wrongWayDemo;
@@ -726,9 +743,60 @@ class DriveProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// M3 text: English sign text confirmed by OCR (phrases and text-board
+  /// speed limits) from [SignDetector.textSigns].
+  void _onTextSign(TextSignReading reading) {
+    if (!_signsActive) return;
+
+    final limit = reading.speedLimit;
+    if (limit != null) {
+      // M4: a text board like "SPEED LIMIT 60" sets the limit too.
+      _speedLimitKph = limit;
+      _showTextCard(reading);
+      notifyListeners();
+      if (_signMayTalk) {
+        unawaited(_tts.announceSpeedLimit(_language, limitKph: limit));
+      }
+      return;
+    }
+
+    final phrase = reading.phrase;
+    if (phrase == null) return;
+    final last = _lastSign;
+    final sameAsModelSign =
+        phrase.relatedSign != null &&
+        last != null &&
+        last.sign.classLabel == phrase.relatedSign &&
+        reading.at.difference(last.at) < textSameSignWindow;
+    if (sameAsModelSign) return;
+
+    _showTextCard(reading);
+    notifyListeners();
+    if (!phrase.speak || !_signMayTalk) return;
+    unawaited(
+      _tts.announceSign(
+        _language,
+        english: phrase.english,
+        urdu: phrase.urdu,
+      ),
+    );
+  }
+
+  void _showTextCard(TextSignReading reading) {
+    _visibleSign = null;
+    _visibleTextSign = reading;
+    _signCardTimer?.cancel();
+    _signCardTimer = Timer(signCardDuration, () {
+      if (!identical(_visibleTextSign, reading)) return;
+      _visibleTextSign = null;
+      notifyListeners();
+    });
+  }
+
   void _showSignCard(SignDetection sign) {
     _lastSign = sign;
     _visibleSign = sign;
+    _visibleTextSign = null;
     _signCardTimer?.cancel();
     _signCardTimer = Timer(signCardDuration, () {
       final visible = _visibleSign;
@@ -752,6 +820,7 @@ class DriveProvider extends ChangeNotifier {
     _detectionSub?.cancel();
     _signSub?.cancel();
     _signReadingSub?.cancel();
+    _textSignSub?.cancel();
     _signCardTimer?.cancel();
     final d = _detector;
     if (d is CameraYoloHazardDetector) d.onFrameTap = null;

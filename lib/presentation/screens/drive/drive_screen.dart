@@ -271,7 +271,10 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                           alignment: Alignment.topCenter,
                           child: Padding(
                             padding: const EdgeInsets.only(top: 12),
-                            child: DriveSignCard(sign: drive.visibleSign),
+                            child: DriveSignCard(
+                              sign: drive.visibleSign,
+                              textSign: drive.visibleTextSign,
+                            ),
                           ),
                         ),
                       ],

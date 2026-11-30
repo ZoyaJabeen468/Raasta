@@ -105,5 +105,61 @@ void main() {
       expect(g.tryBegin(TrafficSign.busStop, at(0)), isFalse);
       expect(g.isBusy, isFalse);
     });
+
+    test('scene scan shares the one-job lock with sign crops', () {
+      final g = OcrGate();
+      expect(g.tryBeginScene(), isTrue);
+      expect(g.tryBegin(TrafficSign.stop, at(0)), isFalse);
+      expect(g.tryBeginScene(), isFalse);
+      g.end();
+      expect(g.tryBegin(TrafficSign.stop, at(0)), isTrue);
+      expect(g.tryBeginScene(), isFalse);
+    });
+  });
+
+  group('TextSignConfirmer', () {
+    test('one read is not enough, two within the window confirm', () {
+      final c = TextSignConfirmer();
+      expect(c.add('school', at(0)), isFalse);
+      expect(c.add('school', at(4)), isTrue);
+    });
+
+    test('reads further apart than the window do not confirm', () {
+      final c = TextSignConfirmer();
+      expect(c.add('school', at(0)), isFalse);
+      expect(c.add('school', at(13)), isFalse);
+      expect(c.add('school', at(17)), isTrue);
+    });
+
+    test('different phrases are counted separately', () {
+      final c = TextSignConfirmer();
+      expect(c.add('school', at(0)), isFalse);
+      expect(c.add('slow', at(4)), isFalse);
+      expect(c.add('slow', at(8)), isTrue);
+    });
+
+    test('a crop with full weight confirms at once', () {
+      final c = TextSignConfirmer();
+      expect(c.add('slow', at(0), weight: c.requiredHits), isTrue);
+    });
+
+    test('a confirmed phrase is not repeated within the cooldown', () {
+      final c = TextSignConfirmer();
+      c.add('stop', at(0));
+      expect(c.add('stop', at(4)), isTrue);
+      expect(c.add('stop', at(8)), isFalse);
+      expect(c.add('stop', at(12)), isFalse);
+      expect(c.add('stop', at(35)), isFalse);
+      expect(c.add('stop', at(39)), isTrue);
+    });
+
+    test('reset clears hits and cooldowns', () {
+      final c = TextSignConfirmer();
+      c.add('stop', at(0));
+      c.add('stop', at(4));
+      c.reset();
+      expect(c.add('stop', at(5)), isFalse);
+      expect(c.add('stop', at(6)), isTrue);
+    });
   });
 }
