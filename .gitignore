@@ -83,3 +83,8 @@ macos/Flutter/ephemeral/
 *.tmp
 polish_audit_tmp.txt
 _write_viewfinder.py
+
+# M3 v3 training outputs kept locally (model ships in assets/models)
+raasta_m3_results.zip
+docs/eval/raasta_signs_v3.tflite
+docs/eval/m3_signs_v3/weights/

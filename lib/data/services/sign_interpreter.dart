@@ -30,7 +30,8 @@ class SignPreparedFrame {
 }
 
 /// Runs the M3 traffic-sign YOLOv8n TFLite model (24 classes, see
-/// [TrafficSign] for the class order).
+/// [TrafficSign] for the class order). The v3 model takes 480x480 input;
+/// the size is read from the model, so older 320 models still load.
 ///
 /// Uses the full frame: signs and lights sit high in the image, so the
 /// lower-ROI crop used for road hazards would cut them off.
@@ -48,7 +49,15 @@ class SignInterpreter {
   static const assetPath = 'assets/models/raasta_signs.tflite';
   static const numClasses = TrafficSign.numClasses;
 
+  /// Best overall F1 of the v3 model is at confidence 0.61.
   static const confThreshold = 0.62;
+
+  /// Stricter bar for traffic lights (see [TrafficSign.isTrafficLight]).
+  /// The v3 F1 curve is flat between 0.6 and 0.75, so little recall is lost.
+  static const lightConfThreshold = 0.70;
+
+  static double thresholdFor(TrafficSign sign) =>
+      sign.isTrafficLight ? lightConfThreshold : confThreshold;
   static const iouThreshold = 0.45;
 
   /// Real signs are small in frame; a box this large is almost always a
@@ -61,7 +70,7 @@ class SignInterpreter {
   Interpreter? _interpreter;
   bool _ready = false;
   bool _nchw = false;
-  int _inputSize = 320;
+  int _inputSize = 480;
   List<int> _inShape = const [];
   List<int> _outShape = const [];
 
@@ -398,6 +407,7 @@ class SignInterpreter {
 
       final sign = TrafficSign.fromModel(bestCls, classCount);
       if (sign == null) continue;
+      if (bestScore < thresholdFor(sign)) continue;
 
       dets.add(
         _Det(

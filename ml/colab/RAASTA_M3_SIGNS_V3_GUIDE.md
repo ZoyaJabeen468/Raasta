@@ -30,7 +30,7 @@ The base dataset ([Road Signs & Traffic Lights, internship-tvkfo](https://univer
 | 3 | [Speed limit detection](https://universe.roboflow.com/graduation-project-bxm12/speed-limit-detection-ifsnl) | Speed signs 20–120 plus stop | see page |
 | 4 | [PakistaniSigns](https://universe.roboflow.com/signrecognition/pakistanisigns) | Pakistani give way, bends, no left, no U-turn, no parking (copied 2× in train) | CC BY 4.0 |
 | 5 | [traffic-sign-detection-yolov8](https://universe.roboflow.com/university-km5u7/traffic-sign-detection-yolov8-awuus) | No entry, no turns, no stopping, hump | CC BY 4.0 |
-| 6 | [Traffic Light (red/green/yellow)](https://universe.roboflow.com/objects1205/traffic-light-v9orl-w1jrt) | More red, yellow and green lights | see page |
+| 6 | [Traffic Light (red/green/yellow)](https://universe.roboflow.com/student-esos5/traffic-light-v9orl) | More red, yellow and green lights | see page |
 
 All speed-limit signs (20…120) go into **one** `speed_limit` class, and the app's OCR reads the number. The app keeps the same 24 ids, so no Dart change is needed to load the new model.
 
