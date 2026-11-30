@@ -1,5 +1,33 @@
 import 'hazard_type.dart';
 
+/// One overspeed event (M4): the limit in force and the speed reached.
+class SpeedWarning {
+  const SpeedWarning({
+    required this.limitKph,
+    required this.speedKph,
+    required this.limitFromSign,
+  });
+
+  final int limitKph;
+  final double speedKph;
+
+  /// True when the limit was read from a road sign (M3), false when it was
+  /// the default limit.
+  final bool limitFromSign;
+
+  Map<String, dynamic> toMap() => {
+    'limitKph': limitKph,
+    'speedKph': speedKph,
+    'limitFromSign': limitFromSign,
+  };
+
+  static SpeedWarning fromMap(Map<dynamic, dynamic> map) => SpeedWarning(
+    limitKph: (map['limitKph'] as num?)?.toInt() ?? 0,
+    speedKph: (map['speedKph'] as num?)?.toDouble() ?? 0,
+    limitFromSign: map['limitFromSign'] as bool? ?? false,
+  );
+}
+
 /// One completed drive, stored locally after the trip ends.
 class TripRecord {
   const TripRecord({
@@ -10,6 +38,9 @@ class TripRecord {
     required this.hazards,
     this.maxSpeedKph = 0,
     this.overspeedCount = 0,
+    this.signs = const {},
+    this.speedLimitsRead = 0,
+    this.speedWarnings = const [],
   });
 
   final String id;
@@ -24,6 +55,22 @@ class TripRecord {
 
   /// Times the driver crossed the speed limit during the trip.
   final int overspeedCount;
+
+  /// M3: road signs shown to the driver, keyed by sign title
+  /// ("Stop", "School ahead"). Older trips have none.
+  final Map<String, int> signs;
+
+  /// M3/M4: speed limits read from signs by OCR during the trip.
+  final int speedLimitsRead;
+
+  /// M4: each overspeed event with the limit used and the speed reached.
+  final List<SpeedWarning> speedWarnings;
+
+  int get signCount => signs.values.fold(0, (sum, n) => sum + n);
+
+  /// Overspeed events where the limit came from a road sign.
+  int get signLimitWarnings =>
+      speedWarnings.where((w) => w.limitFromSign).length;
 
   int get hazardCount => hazards.values.fold(0, (sum, n) => sum + n);
 
@@ -54,6 +101,9 @@ class TripRecord {
       'maxSpeedKph': maxSpeedKph,
       'overspeedCount': overspeedCount,
       'hazards': hazards.map((k, v) => MapEntry(k.name, v)),
+      'signs': signs,
+      'speedLimitsRead': speedLimitsRead,
+      'speedWarnings': [for (final w in speedWarnings) w.toMap()],
     };
   }
 
@@ -61,6 +111,10 @@ class TripRecord {
     final raw = Map<dynamic, dynamic>.from(
       (map['hazards'] as Map?) ?? const {},
     );
+    final rawSigns = Map<dynamic, dynamic>.from(
+      (map['signs'] as Map?) ?? const {},
+    );
+    final rawWarnings = (map['speedWarnings'] as List?) ?? const [];
     return TripRecord(
       id: map['id'] as String? ?? '',
       startedAt:
@@ -75,6 +129,16 @@ class TripRecord {
           HazardType.fromName(entry.key as String?):
               (entry.value as num?)?.toInt() ?? 0,
       },
+      signs: {
+        for (final entry in rawSigns.entries)
+          if (entry.key is String)
+            entry.key as String: (entry.value as num?)?.toInt() ?? 0,
+      },
+      speedLimitsRead: (map['speedLimitsRead'] as num?)?.toInt() ?? 0,
+      speedWarnings: [
+        for (final w in rawWarnings)
+          if (w is Map) SpeedWarning.fromMap(w),
+      ],
     );
   }
 }

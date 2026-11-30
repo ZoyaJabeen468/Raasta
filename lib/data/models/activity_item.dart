@@ -84,6 +84,26 @@ class ActivityItem {
           ),
         );
       }
+
+      if (trip.signCount > 0) {
+        final topSigns = trip.signs.entries.where((e) => e.value > 0).toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        items.add(
+          ActivityItem(
+            kind: ActivityKind.hazard,
+            title:
+                '${trip.signCount} road '
+                '${trip.signCount == 1 ? 'sign' : 'signs'} read',
+            subtitle: topSigns
+                .take(3)
+                .map((e) => '${e.key} · ${e.value}')
+                .join('   '),
+            at: trip.startedAt.add(const Duration(milliseconds: 2500)),
+            icon: Icons.signpost_outlined,
+            tint: AppColors.sky,
+          ),
+        );
+      }
     }
 
     items.addAll(_milestones(stats.trips));

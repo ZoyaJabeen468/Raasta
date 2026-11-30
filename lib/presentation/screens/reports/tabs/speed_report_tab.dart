@@ -129,6 +129,62 @@ class SpeedReportTab extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        const SectionLabel('Road signs'),
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                icon: Icons.signpost_outlined,
+                value: '${report.signsRead}',
+                label: 'Signs read',
+                accent: AppColors.sky,
+                compact: true,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: StatTile(
+                icon: Icons.speed_outlined,
+                value: '${report.speedLimitsRead}',
+                label: 'Limits from signs',
+                accent: AppColors.amber,
+                compact: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          radius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            children: [
+              InsightRow(
+                icon: Icons.rule_rounded,
+                label: 'Overspeed against a sign limit',
+                value: '${report.signLimitWarnings}',
+                tint: report.signLimitWarnings == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              if (report.topSigns.isEmpty)
+                InsightRow(
+                  icon: Icons.info_outline_rounded,
+                  label: 'Signs appear here after a drive with the camera on',
+                  value: '',
+                  tint: AppColors.sky,
+                ),
+              for (final entry in report.topSigns)
+                InsightRow(
+                  icon: Icons.signpost_outlined,
+                  label: entry.key,
+                  value: '${entry.value}',
+                  tint: AppColors.sky,
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

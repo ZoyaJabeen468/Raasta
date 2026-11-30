@@ -107,6 +107,13 @@ class DriveProvider extends ChangeNotifier {
   int _speedLimitKph = defaultSpeedLimitKph;
   int _overspeedCount = 0;
   bool _wasOverspeed = false;
+
+  /// M3/M4 trip log: signs shown (by title), limits read from signs, and
+  /// each overspeed event with the limit in force.
+  final Map<String, int> _signCounts = {};
+  int _speedLimitsRead = 0;
+  bool _limitFromSign = false;
+  final List<SpeedWarning> _speedWarnings = [];
   bool _usingGps = false;
   bool _settingsVoicePreferred = true;
   bool _hazardAlerts = true;
@@ -148,6 +155,10 @@ class DriveProvider extends ChangeNotifier {
   List<HazardEvent> get events => List.unmodifiable(_events);
   Map<HazardType, int> get counts => Map.unmodifiable(_counts);
   int get hazardCount => _events.length;
+
+  /// Signs shown this drive, by title (M3 trip log).
+  Map<String, int> get signCounts => Map.unmodifiable(_signCounts);
+  int get signCount => _signCounts.values.fold(0, (sum, n) => sum + n);
 
   /// Most recent confirmed sign this drive (kept for M4 speed limits).
   SignDetection? get lastSign => _lastSign;
@@ -372,6 +383,9 @@ class DriveProvider extends ChangeNotifier {
       maxSpeedKph: _maxSpeedKph,
       overspeedCount: _overspeedCount,
       hazards: Map<HazardType, int>.from(_counts),
+      signs: Map<String, int>.from(_signCounts),
+      speedLimitsRead: _speedLimitsRead,
+      speedWarnings: List<SpeedWarning>.from(_speedWarnings),
     );
   }
 
@@ -458,6 +472,10 @@ class DriveProvider extends ChangeNotifier {
     _maxSpeedKph = 0;
     _overspeedCount = 0;
     _wasOverspeed = false;
+    _signCounts.clear();
+    _speedLimitsRead = 0;
+    _limitFromSign = false;
+    _speedWarnings.clear();
     _events.clear();
     _counts.clear();
     _activeAlert = null;
@@ -578,6 +596,13 @@ class DriveProvider extends ChangeNotifier {
     final over = _speedKph > speedLimitKph;
     if (over && !_wasOverspeed) {
       _overspeedCount++;
+      _speedWarnings.add(
+        SpeedWarning(
+          limitKph: speedLimitKph,
+          speedKph: _speedKph,
+          limitFromSign: _limitFromSign,
+        ),
+      );
       _enqueueAlert(
         DriveAlert.overspeed(
           speedKph: _speedKph,
@@ -704,6 +729,7 @@ class DriveProvider extends ChangeNotifier {
   void _onSign(SignDetection sign) {
     if (!_signsActive) return;
 
+    _countSign(sign.sign.title);
     _showSignCard(sign);
     notifyListeners();
 
@@ -725,7 +751,7 @@ class DriveProvider extends ChangeNotifier {
     if (reading.sign.isSpeedLimitCandidate) {
       // M4: only an OCR-read number changes the limit, never the label.
       if (limit == null) return;
-      _speedLimitKph = limit;
+      _applySignLimit(limit);
       _showSignCard(reading);
       notifyListeners();
       if (_signMayTalk) {
@@ -751,7 +777,7 @@ class DriveProvider extends ChangeNotifier {
     final limit = reading.speedLimit;
     if (limit != null) {
       // M4: a text board like "SPEED LIMIT 60" sets the limit too.
-      _speedLimitKph = limit;
+      _applySignLimit(limit);
       _showTextCard(reading);
       notifyListeners();
       if (_signMayTalk) {
@@ -770,6 +796,7 @@ class DriveProvider extends ChangeNotifier {
         reading.at.difference(last.at) < textSameSignWindow;
     if (sameAsModelSign) return;
 
+    _countSign(phrase.title);
     _showTextCard(reading);
     notifyListeners();
     if (!phrase.speak || !_signMayTalk) return;
@@ -780,6 +807,18 @@ class DriveProvider extends ChangeNotifier {
         urdu: phrase.urdu,
       ),
     );
+  }
+
+  /// M4: a limit read from a sign becomes the HUD limit and is logged.
+  void _applySignLimit(int limit) {
+    _speedLimitKph = limit;
+    _limitFromSign = true;
+    _speedLimitsRead++;
+    _countSign('Speed limit $limit');
+  }
+
+  void _countSign(String title) {
+    _signCounts[title] = (_signCounts[title] ?? 0) + 1;
   }
 
   void _showTextCard(TextSignReading reading) {

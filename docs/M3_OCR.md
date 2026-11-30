@@ -49,3 +49,21 @@ The SRS lists Tesseract for English. The app uses Google ML Kit text recognition
 2. **Phrases outside the dictionary** are not spoken. This is deliberate, because raw OCR text is too noisy to read aloud. Add new phrases in `signPhrases`.
 3. **No Urdu OCR:** ML Kit has no Urdu (Arabic-script) recognizer. Urdu is voice output only.
 4. **Text has to be in view in 2 scans** (about 4–8 s) before it is spoken, so a board passed at high speed may be missed. Text inside a detector-confirmed sign is spoken at once.
+
+## Trip log (link to M7)
+
+Every saved trip now records the following (`TripRecord`):
+
+| Field | What it holds |
+|-------|---------------|
+| `signs` | Road signs shown to the driver, keyed by title, e.g. `{"Stop": 2, "School ahead": 1, "Speed limit 60": 1}` |
+| `speedLimitsRead` | How many speed limits were read from signs (round discs or text boards) |
+| `speedWarnings` | Each overspeed event: the limit in force, the speed reached, and whether the limit came from a sign (`limitFromSign`) |
+
+Trips saved before this change load with empty values.
+
+Where the data is shown:
+
+- **Trip summary:** a "Road signs read" chip list, the limits in force at each overspeed, and both in the shared summary.
+- **Reports → Speed:** signs read, limits read from signs, overspeed against a sign limit, and the 5 most-read signs.
+- **Dashboard activity feed:** "N road signs read" with the top signs.
