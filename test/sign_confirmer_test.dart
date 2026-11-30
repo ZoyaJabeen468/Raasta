@@ -65,15 +65,15 @@ void main() {
 
     test('speed-limit candidate confirms (for OCR)', () {
       final c = SignConfirmer();
-      c.add([hit(TrafficSign.mph20)], at(0));
-      c.add([hit(TrafficSign.mph20)], at(1));
-      expect(c.add([hit(TrafficSign.mph20)], at(2))?.sign, TrafficSign.mph20);
+      c.add([hit(TrafficSign.speedLimit)], at(0));
+      c.add([hit(TrafficSign.speedLimit)], at(1));
+      expect(c.add([hit(TrafficSign.speedLimit)], at(2))?.sign, TrafficSign.speedLimit);
     });
 
     test('spoken signs win over shown signs and the candidate', () {
       final c = SignConfirmer();
       List<SignDetection> frame() => [
-        hit(TrafficSign.mph20, conf: 0.99),
+        hit(TrafficSign.speedLimit, conf: 0.99),
         hit(TrafficSign.noParking, conf: 0.95),
         hit(TrafficSign.stop, conf: 0.7),
       ];
@@ -94,10 +94,10 @@ void main() {
 
     test('same sign at most once per 10 s', () {
       final g = OcrGate();
-      expect(g.tryBegin(TrafficSign.mph20, at(0)), isTrue);
+      expect(g.tryBegin(TrafficSign.speedLimit, at(0)), isTrue);
       g.end();
-      expect(g.tryBegin(TrafficSign.mph20, at(9)), isFalse);
-      expect(g.tryBegin(TrafficSign.mph20, at(10)), isTrue);
+      expect(g.tryBegin(TrafficSign.speedLimit, at(9)), isFalse);
+      expect(g.tryBegin(TrafficSign.speedLimit, at(10)), isTrue);
     });
 
     test('plain ignore classes are never read', () {
