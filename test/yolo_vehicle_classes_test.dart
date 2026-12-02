@@ -49,9 +49,16 @@ void main() {
       expect(YoloM2Interpreter.classCountFromOutShape([1, 30, 8400]), isNull);
     });
 
-    test('only the 19-class head has vehicles', () {
+    test('only the 19- and 20-class heads have vehicles', () {
       expect(YoloM2Interpreter.hasVehicleClasses([1, 23, 8400]), isTrue);
+      expect(YoloM2Interpreter.hasVehicleClasses([1, 24, 3549]), isTrue);
       expect(YoloM2Interpreter.hasVehicleClasses([1, 15, 8400]), isFalse);
+    });
+
+    test('reads the Pass 7 head (20 classes)', () {
+      expect(YoloM2Interpreter.classCountFromOutShape([1, 24, 3549]), 20);
+      expect(YoloM2Interpreter.typeForClass(19, 20), isNotNull);
+      expect(YoloM2Interpreter.typeForClass(19, 19), isNull);
     });
   });
 
@@ -123,6 +130,30 @@ void main() {
         _head(19, const [_Anchor(320, 400, 100, 80, 15, 0.30)]),
       );
       expect(r.vehicles, isEmpty);
+    });
+
+    test('Pass 7 (20 classes): the general animal is an unsure animal', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(20, const [
+          _Anchor(320, 500, 120, 90, 19, 0.70), // general "animal"
+          _Anchor(160, 400, 80, 60, 16, 0.80), // four_wheeler_rear
+        ]),
+      );
+      expect(r.hasVehicleClasses, isTrue);
+      expect(r.vehicles.single.facing, VehicleFacing.rear);
+      final animal = r.hits.single;
+      expect(animal.unsureAnimal, isTrue);
+      expect(YoloM2Interpreter.isAnimal(animal.type), isTrue);
+    });
+
+    test('Pass 7: a sure cow stays a cow, class 19 is never a vehicle', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(20, const [_Anchor(320, 500, 120, 90, 4, 0.85)]),
+      );
+      expect(r.hits.single.type, HazardType.cow);
+      expect(r.hits.single.unsureAnimal, isFalse);
+      expect(r.vehicles, isEmpty);
+      expect(YoloM2Interpreter.facingForClass(19, 20), isNull);
     });
 
     test('11-class output still works and has no vehicles', () {

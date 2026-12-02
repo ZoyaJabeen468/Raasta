@@ -148,8 +148,22 @@ class YoloM2Interpreter {
   /// Pass 6 export: 11 hazards + 8 vehicle type x facing classes (M6).
   static const vehicleModelClasses = 19;
 
-  /// Head widths we can read: Pass 6, Pass 5, legacy 8-class.
-  static const supportedClassCounts = {vehicleModelClasses, numClasses, 8};
+  /// Pass 7 export: Pass 6 + one general `animal` class (id 19) for night
+  /// animals whose kind is not labelled. Read as an unsure animal ("Animal").
+  static const animalModelClasses = 20;
+  static const genericAnimalClass = 19;
+
+  /// Head widths we can read: Pass 7, Pass 6, Pass 5, legacy 8-class.
+  static const supportedClassCounts = {
+    animalModelClasses,
+    vehicleModelClasses,
+    numClasses,
+    8,
+  };
+
+  /// Pass 6 and Pass 7 carry the M6 vehicle classes 11-18.
+  static bool _carriesVehicles(int? classCount) =>
+      classCount == vehicleModelClasses || classCount == animalModelClasses;
 
   /// Vehicle boxes below this are not sent to M6. The flow estimator has its
   /// own, stricter gate.
@@ -363,9 +377,10 @@ class YoloM2Interpreter {
 
   /// True when this output shape carries the M6 vehicle classes.
   static bool hasVehicleClasses(List<int> outShape) =>
-      classCountFromOutShape(outShape) == vehicleModelClasses;
+      _carriesVehicles(classCountFromOutShape(outShape));
 
-  /// YOLO head width minus 4 box channels: 19 (Pass 6), 11 (Pass 5) or 8.
+  /// YOLO head width minus 4 box channels: 20 (Pass 7), 19 (Pass 6),
+  /// 11 (Pass 5) or 8.
   static int? classCountFromOutShape(List<int> outShape) {
     final layout = _headLayout(outShape);
     return layout == null ? null : layout.channels - 4;
@@ -636,7 +651,7 @@ class YoloM2Interpreter {
   /// Class 11-18 to facing. Odd ids are `_front`, even ids `_rear`.
   /// Null for hazard ids or a model without vehicle classes.
   static VehicleFacing? facingForClass(int id, int classCount) {
-    if (classCount != vehicleModelClasses) return null;
+    if (!_carriesVehicles(classCount)) return null;
     if (id < numClasses || id >= vehicleModelClasses) return null;
     return (id - numClasses).isEven ? VehicleFacing.front : VehicleFacing.rear;
   }
@@ -742,9 +757,13 @@ class YoloM2Interpreter {
     final anchors = layout.anchors;
     final channelsFirst = layout.channelsFirst;
     final classCount = channels - 4;
-    final withVehicles = classCount == vehicleModelClasses;
-    // Hazard ids come first in every export; vehicles follow on Pass 6.
-    final hazardCount = withVehicles ? numClasses : classCount;
+    final withVehicles = _carriesVehicles(classCount);
+    // Hazard ids come first in every export; vehicles follow on Pass 6 / 7,
+    // and Pass 7 adds the general animal class after the vehicles.
+    final hazardIds = [
+      for (var c = 0; c < (withVehicles ? numClasses : classCount); c++) c,
+      if (classCount == animalModelClasses) genericAnimalClass,
+    ];
 
     double at(int c, int a) {
       final index = channelsFirst ? (c * anchors + a) : (a * channels + c);
@@ -779,7 +798,7 @@ class YoloM2Interpreter {
       var bestCls = 0;
       var bestScore = -1.0;
       var animalSum = 0.0;
-      for (var c = 0; c < hazardCount; c++) {
+      for (final c in hazardIds) {
         final s = _probability(at(4 + c, i));
         if (s > bestScore) {
           bestScore = s;
@@ -794,7 +813,8 @@ class YoloM2Interpreter {
       if (bestType != null && isAnimal(bestType)) {
         final a = animalScore(bestScore, animalSum);
         bestScore = a.score;
-        unsureAnimal = a.unsure;
+        // The general class never says which animal.
+        unsureAnimal = a.unsure || bestCls == genericAnimalClass;
       }
       final isPeak = bestScore > peak;
       if (isPeak) {
@@ -898,7 +918,7 @@ class YoloM2Interpreter {
   }) {
     var bestCls = -1;
     var bestScore = vehicleThreshold;
-    for (var c = numClasses; c < classCount; c++) {
+    for (var c = numClasses; c < vehicleModelClasses; c++) {
       final s = _probability(at(4 + c, anchor));
       if (s >= bestScore) {
         bestScore = s;
@@ -1149,7 +1169,9 @@ class YoloM2Interpreter {
       _typeForClass(id, classCount);
 
   static HazardType? _typeForClass(int id, int classCount) {
-    if (classCount == numClasses || classCount == vehicleModelClasses) {
+    if (classCount == numClasses ||
+        classCount == vehicleModelClasses ||
+        classCount == animalModelClasses) {
       return switch (id) {
         0 => HazardType.pothole,
         1 => HazardType.crack,
@@ -1162,6 +1184,9 @@ class YoloM2Interpreter {
         8 => HazardType.horse,
         9 => HazardType.donkey,
         10 => HazardType.goat,
+        // Pass 7 general animal: counted as an animal on the road and worded
+        // "Animal" (unsureAnimal), never as a guessed species.
+        genericAnimalClass when classCount == animalModelClasses => HazardType.cow,
         _ => null,
       };
     }
