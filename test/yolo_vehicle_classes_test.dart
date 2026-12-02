@@ -156,6 +156,38 @@ void main() {
       expect(YoloM2Interpreter.facingForClass(19, 20), isNull);
     });
 
+    test('a rider over a weak (0.30) motorbike box is not a pedestrian', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(19, const [
+          _Anchor(320, 380, 60, 140, 3, 0.70), // person (rider)
+          _Anchor(320, 440, 70, 110, 12, 0.30), // two_wheeler_rear, weak
+        ]),
+      );
+      expect(r.hits, isEmpty);
+      // Too weak for M6: wrong-way never sees it.
+      expect(r.vehicles, isEmpty);
+    });
+
+    test('a pedestrian away from a weak motorbike is kept', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(19, const [
+          _Anchor(150, 380, 60, 140, 3, 0.70), // person, walking
+          _Anchor(480, 440, 70, 110, 12, 0.30), // motorbike elsewhere
+        ]),
+      );
+      expect(r.hits.single.type, HazardType.person);
+    });
+
+    test('a weak car box does not hide a person', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(19, const [
+          _Anchor(320, 380, 60, 140, 3, 0.70), // person
+          _Anchor(320, 440, 70, 110, 16, 0.30), // four_wheeler_rear, weak
+        ]),
+      );
+      expect(r.hits.single.type, HazardType.person);
+    });
+
     test('11-class output still works and has no vehicles', () {
       final r = YoloM2Interpreter.postprocessStatic(
         _head(11, const [_Anchor(320, 520, 120, 50, 0, 0.75)]),

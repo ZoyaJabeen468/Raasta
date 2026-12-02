@@ -8,7 +8,6 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/services/hazard_detector.dart';
 import '../../../../data/services/road_zone.dart';
-import '../../../../data/services/yolo_m2_interpreter.dart';
 
 /// The main rear lens (T2 / A4). The ultra-wide shows more roadside but
 /// makes every hazard about half the size, so far potholes were only a few
@@ -189,12 +188,10 @@ class _FullBleedPreview extends StatelessWidget {
         child: Stack(
           fit: StackFit.passthrough,
           children: [
+            // The AI still skips the top YoloM2Interpreter.roadTopCut of the
+            // frame (sky); the dashed guide line and its label are no longer
+            // drawn (user request, 2026-12-03).
             CameraPreview(controller),
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(painter: _RoadAreaPainter()),
-              ),
-            ),
             if (boxes.isNotEmpty)
               Positioned.fill(
                 child: CustomPaint(
@@ -206,35 +203,6 @@ class _FullBleedPreview extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Thin dashed line where the hazard AI starts looking (T2 / B5). Above it
-/// is ignored, so the driver can aim the phone until the road sits below.
-class _RoadAreaPainter extends CustomPainter {
-  const _RoadAreaPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final y = size.height * YoloM2Interpreter.roadTopCut;
-    final line = Paint()
-      ..color = Colors.white.withValues(alpha: 0.45)
-      ..strokeWidth = 1.5;
-    const dash = 10.0;
-    for (var x = 0.0; x < size.width; x += dash * 2) {
-      canvas.drawLine(Offset(x, y), Offset(x + dash, y), line);
-    }
-    final builder = ui.ParagraphBuilder(
-      ui.ParagraphStyle(fontSize: 11, fontWeight: FontWeight.w600),
-    )
-      ..pushStyle(ui.TextStyle(color: Colors.white.withValues(alpha: 0.7)))
-      ..addText('AI looks below this line');
-    final paragraph = builder.build()
-      ..layout(ui.ParagraphConstraints(width: size.width));
-    canvas.drawParagraph(paragraph, Offset(8, y + 4));
-  }
-
-  @override
-  bool shouldRepaint(covariant _RoadAreaPainter oldDelegate) => false;
 }
 
 class _HazardBoxesPainter extends CustomPainter {

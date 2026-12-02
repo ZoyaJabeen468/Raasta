@@ -129,9 +129,14 @@ class _RawParseResult {
     this.peakLabel, [
     this.peakFate = '-',
     this.vehicles = const [],
+    this.riderBikes = const [],
   ]);
   final List<_Det> dets;
   final List<_VehicleDet> vehicles;
+
+  /// Weak two- / three-wheeler boxes, used only to tell riders from
+  /// pedestrians (never sent to M6).
+  final List<_VehicleDet> riderBikes;
   final double peakScore;
   final String peakLabel;
   final String peakFate;
@@ -256,6 +261,10 @@ class YoloM2Interpreter {
 
   /// A person box this much inside a two- or three-wheeler box is its rider.
   static const riderOverlap = 0.35;
+
+  /// Two- / three-wheeler boxes this sure count for the rider check only
+  /// (M6 still uses [vehicleThreshold]).
+  static const riderBikeThreshold = 0.25;
 
   /// A crack / pothole box this much inside a vehicle box is on the vehicle.
   static const damageOnVehicleShare = 0.60;
@@ -627,6 +636,14 @@ class YoloM2Interpreter {
       frameW: data.frameW.toDouble(),
       frameH: data.frameH.toDouble(),
     );
+    // Riders: Pass 6 finds motorbikes weakly (two-wheeler mAP50 ~0.38), so in
+    // the video test most riders had no bike box at 0.40 and were announced
+    // as pedestrians. The rider check also uses bike boxes from 0.25.
+    final bikes = _vehicleNms(
+      raw.riderBikes,
+      frameW: data.frameW.toDouble(),
+      frameH: data.frameH.toDouble(),
+    );
     final hits = dropRoadDamageOnVehicles(
       dropPersonsOnVehicles(
         _nms(
@@ -634,7 +651,7 @@ class YoloM2Interpreter {
           frameW: data.frameW.toDouble(),
           frameH: data.frameH.toDouble(),
         ),
-        vehicles,
+        [...vehicles, ...bikes],
       ),
       vehicles,
     );
@@ -775,6 +792,7 @@ class YoloM2Interpreter {
     var peakFate = '-';
     final dets = <_Det>[];
     final vehicles = <_VehicleDet>[];
+    final riderBikes = <_VehicleDet>[];
 
     for (var i = 0; i < anchors; i++) {
       if (withVehicles) {
@@ -791,6 +809,21 @@ class YoloM2Interpreter {
           frameH: frameH,
         );
         if (v != null) vehicles.add(v);
+        final b = _vehicleAt(
+          i,
+          at,
+          classCount: classCount,
+          inputSize: inputSize,
+          gain: gain,
+          padX: padX,
+          padY: padY,
+          roiOffsetY: roiOffsetY,
+          frameW: frameW,
+          frameH: frameH,
+          minScore: riderBikeThreshold,
+          openOnly: true,
+        );
+        if (b != null) riderBikes.add(b);
       }
 
       // Debug peak and hazard alerts look at hazard classes only, so a
@@ -900,6 +933,7 @@ class YoloM2Interpreter {
       peakType?.name ?? '-',
       peakFate,
       vehicles,
+      riderBikes,
     );
   }
 
@@ -915,10 +949,14 @@ class YoloM2Interpreter {
     required int roiOffsetY,
     required int frameW,
     required int frameH,
+    double minScore = vehicleThreshold,
+    bool openOnly = false,
   }) {
     var bestCls = -1;
-    var bestScore = vehicleThreshold;
-    for (var c = numClasses; c < vehicleModelClasses; c++) {
+    var bestScore = minScore;
+    // Ids 11-14 are two- and three-wheelers ("open": the rider is visible).
+    final last = openOnly ? numClasses + 4 : vehicleModelClasses;
+    for (var c = numClasses; c < last; c++) {
       final s = _probability(at(4 + c, anchor));
       if (s >= bestScore) {
         bestScore = s;
