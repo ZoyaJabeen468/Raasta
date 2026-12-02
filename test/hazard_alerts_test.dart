@@ -122,8 +122,17 @@ void main() {
       expect(out.map((d) => d.type), [HazardType.cow]);
     });
 
-    test('a pothole still needs only one frame', () async {
+    test('a sure pothole (0.55+) needs only one frame', () async {
+      await frame(0, [hit(HazardType.pothole, 0.60, 0.50, 0.70)]);
+      expect(out, hasLength(1));
+    });
+
+    test('a weak pothole (0.50) needs two frames when slow', () async {
+      // At 20 km/h and above it goes on the first frame (D1).
+      detector.speedKph = 10;
       await frame(0, [hit(HazardType.pothole, 0.50, 0.50, 0.70)]);
+      expect(out, isEmpty);
+      await frame(1, [hit(HazardType.pothole, 0.50, 0.50, 0.70)]);
       expect(out, hasLength(1));
     });
   });
@@ -142,7 +151,7 @@ void main() {
       );
       expect(
         HazardPhrases.english(HazardType.cow, etaSeconds: 4),
-        'Slow down now. Cow on the road ahead, about 4 seconds.',
+        'Slow down. Cow on the road ahead, about 4 seconds.',
       );
       expect(HazardPhrases.urdu(HazardType.pothole), 'آگے گڑھا ہے۔');
     });
@@ -154,16 +163,16 @@ void main() {
       );
       expect(
         HazardPhrases.english(HazardType.cow, count: 2),
-        'Slow down now. 2 cows on the road ahead.',
+        'Slow down. 2 cows on the road ahead.',
       );
       expect(
         HazardPhrases.english(HazardType.person, count: 2),
-        'Slow down now. 2 pedestrians ahead.',
+        'Slow down. 2 pedestrians ahead.',
       );
       expect(HazardPhrases.urdu(HazardType.pothole, count: 3), 'آگے 3 گڑھے ہیں۔');
       expect(
         HazardPhrases.urdu(HazardType.goat, count: 2),
-        'ابھی رفتار کم کریں۔ آگے 2 بکریاں ہیں۔',
+        'رفتار کم کریں۔ آگے 2 بکریاں ہیں۔',
       );
     });
 

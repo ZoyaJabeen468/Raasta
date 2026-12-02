@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/activity_item.dart';
+import 'hazard_glyph.dart';
 
 /// Draggable sheet listing everything that has happened across the driver's
 /// trips, filterable by kind.
@@ -201,7 +202,14 @@ class _ActivityRow extends StatelessWidget {
               color: item.tint.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(item.icon, size: 18, color: item.tint),
+            child: Center(
+              child: HazardGlyph(
+                icon: item.icon,
+                emoji: item.emoji,
+                size: 18,
+                color: item.tint,
+              ),
+            ),
           ),
           const SizedBox(width: 13),
           Expanded(

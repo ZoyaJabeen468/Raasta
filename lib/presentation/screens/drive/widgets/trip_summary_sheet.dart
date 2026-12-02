@@ -8,13 +8,40 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/trip_record.dart';
 import '../../../widgets/brand_buttons.dart';
 import '../../../widgets/charts/score_ring.dart';
+import '../../../widgets/confirm_dialog.dart';
+import '../../../widgets/hazard_glyph.dart';
 
-/// Post-drive summary shown in a bottom sheet before the trip is saved.
+/// Post-drive summary shown in a bottom sheet.
+///
+/// Pops `true` for Save and `false` for a confirmed Discard. Closing it any
+/// other way (swipe down, Back) pops null, which the caller treats as Save,
+/// so a trip is never lost by accident.
 class TripSummarySheet extends StatelessWidget {
-  const TripSummarySheet({super.key, required this.trip, required this.onSave});
+  const TripSummarySheet({super.key, required this.trip});
 
   final TripRecord trip;
-  final VoidCallback onSave;
+
+  Future<void> _discard(BuildContext context) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Discard this trip?',
+      message: 'It will not be saved to your history. This cannot be undone.',
+      confirmLabel: 'Discard',
+      icon: Icons.delete_outline_rounded,
+    );
+    if (ok && context.mounted) Navigator.of(context).pop(false);
+  }
+
+  /// "No speeding" or "2× · 1m 10s over the limit".
+  String get _overspeedLine {
+    if (trip.overspeedCount == 0 && trip.overspeedSeconds == 0) {
+      return 'No speeding';
+    }
+    final time = trip.overspeedSeconds > 0
+        ? ' · ${Format.duration(trip.overspeedSeconds)}'
+        : '';
+    return 'Over the limit ${trip.overspeedCount}×$time';
+  }
 
   Future<void> _share(BuildContext context) async {
     final hazards = trip.hazards.entries
@@ -29,7 +56,8 @@ class TripSummarySheet extends StatelessWidget {
       ..writeln('Duration: ${Format.duration(trip.durationSeconds)}')
       ..writeln('Distance: ${Format.distance(trip.distanceMeters)}')
       ..writeln('Hazards: ${trip.hazardCount}')
-      ..writeln('Top speed: ${trip.maxSpeedKph.round()} km/h');
+      ..writeln('Top speed: ${trip.maxSpeedKph.round()} km/h')
+      ..writeln('Speeding: $_overspeedLine');
     if (hazards.isNotEmpty) {
       text.writeln('Details: $hazards');
     }
@@ -111,6 +139,16 @@ class TripSummarySheet extends StatelessWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 16),
+            _HazardChip(
+              icon: trip.overspeedCount == 0
+                  ? Icons.check_circle_outline_rounded
+                  : Icons.speed_rounded,
+              color: trip.overspeedCount == 0
+                  ? AppColors.safe
+                  : AppColors.alert,
+              label: _overspeedLine,
+            ),
             if (trip.hazards.isNotEmpty) ...[
               const SizedBox(height: 20),
               Align(
@@ -133,6 +171,7 @@ class TripSummarySheet extends StatelessWidget {
                     if (entry.value > 0)
                       _HazardChip(
                         icon: entry.key.icon,
+                        emoji: entry.key.emoji,
                         color: entry.key.color,
                         label: '${entry.key.label} · ${entry.value}',
                       ),
@@ -154,7 +193,7 @@ class TripSummarySheet extends StatelessWidget {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () => _discard(context),
                     child: const Text('Discard'),
                   ),
                 ),
@@ -164,7 +203,7 @@ class TripSummarySheet extends StatelessWidget {
                   child: GradientButton(
                     label: 'Save trip',
                     height: 52,
-                    onPressed: onSave,
+                    onPressed: () => Navigator.of(context).pop(true),
                   ),
                 ),
               ],
@@ -223,9 +262,11 @@ class _HazardChip extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.label,
+    this.emoji,
   });
 
   final IconData icon;
+  final String? emoji;
   final Color color;
   final String label;
 
@@ -240,7 +281,7 @@ class _HazardChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 15, color: color),
+          HazardGlyph(icon: icon, emoji: emoji, size: 15, color: color),
           const SizedBox(width: 7),
           Text(
             label,

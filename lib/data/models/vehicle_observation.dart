@@ -21,7 +21,12 @@ class VehicleObservation {
     required this.top,
     required this.right,
     required this.bottom,
+    this.open = false,
   });
+
+  /// Two- or three-wheeler (motorbike, bicycle, rickshaw): its rider or driver
+  /// is visible and must not be announced as a pedestrian.
+  final bool open;
 
   final VehicleFacing facing;
   final double confidence;

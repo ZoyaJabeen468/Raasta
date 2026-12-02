@@ -16,7 +16,16 @@ class HazardEvent {
     this.roadside = false,
     this.urgent = false,
     this.crowd = false,
+    this.unsureAnimal = false,
+    this.fromMemory = false,
   });
+
+  /// Animal of unsure kind: worded as "Animal", not a guessed species.
+  final bool unsureAnimal;
+
+  /// A saved hazard from an earlier drive (GPS memory), not seen by the
+  /// camera on this trip. The card says "SAVED HAZARD".
+  final bool fromMemory;
 
   /// People / animals (T4): standing beside the road, not on it.
   final bool roadside;
@@ -60,6 +69,7 @@ class HazardEvent {
       roadside: roadside,
       urgent: urgent,
       crowd: crowd,
+      unsureAnimal: unsureAnimal,
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../widgets/hazard_glyph.dart';
 import '../models/drive_alert.dart';
 
 /// Bottom toast alert with dismiss — hazard, overspeed, sign, wrong-way.
@@ -40,7 +41,14 @@ class DriveAlertCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: tint.withValues(alpha: 0.35)),
               ),
-              child: Icon(alert.icon, color: tint, size: 22),
+              child: Center(
+                child: HazardGlyph(
+                  icon: alert.icon,
+                  emoji: alert.emoji,
+                  color: tint,
+                  size: 22,
+                ),
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

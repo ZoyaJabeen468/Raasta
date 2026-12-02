@@ -71,6 +71,23 @@ enum HazardType {
     }
   }
 
+  /// Animal picture for cards and chips. Material Icons has no cow, goat or
+  /// horse, and the paw used before looked like a cat's. Null = use [icon].
+  String? get emoji => switch (this) {
+        HazardType.cow => '🐄',
+        HazardType.buffalo => '🐃',
+        HazardType.goat => '🐐',
+        HazardType.horse => '🐎',
+        // 🫏 is Emoji 15 (2022); older phones show a box, so use a horse face.
+        HazardType.donkey => '🐴',
+        HazardType.dog => '🐕',
+        HazardType.cat => '🐈',
+        _ => null,
+      };
+
+  /// Shown for an animal whose kind is unsure ("Animal on the road").
+  static const unsureAnimalEmoji = '🐾';
+
   IconData get icon {
     switch (this) {
       case HazardType.pothole:

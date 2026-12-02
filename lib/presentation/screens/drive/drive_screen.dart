@@ -184,21 +184,19 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
     final rootNavigator = Navigator.of(context);
     final trips = context.read<TripsProvider>();
 
-    await showModalBottomSheet<void>(
+    final choice = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetContext) => TripSummarySheet(
-        trip: trip,
-        onSave: () async {
-          await trips.add(trip);
-          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
-        },
-      ),
+      builder: (_) => TripSummarySheet(trip: trip),
     );
+
+    // M7: only a confirmed Discard (false) drops the trip. Save (true) and
+    // swipe-down / Back (null) both keep it.
+    if (choice != false) await trips.add(trip);
 
     if (mounted) rootNavigator.pop();
   }
@@ -240,6 +238,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                           paused: drive.isPaused,
                           arming: drive.isArming,
                           usingAi: drive.usingRealtimeModel,
+                          onStartNow: drive.forceStartTrip,
                         ),
                       ],
                     ),
@@ -267,21 +266,27 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                             detector: widget.detector,
                           ),
                         ),
+                        // The alert sits at the top, over the sky band the
+                        // AI does not scan, so it never hides the road where
+                        // hazards appear (phone video test, 2026-12-01).
                         Align(
                           alignment: Alignment.topCenter,
                           child: Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: DriveSignCard(sign: drive.visibleSign),
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                DriveSignCard(sign: drive.visibleSign),
+                                const SizedBox(height: 8),
+                                DriveAlertToast(
+                                  alert: drive.activeAlert,
+                                  onDismiss: drive.dismissActiveAlert,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                    child: DriveAlertToast(
-                      alert: drive.activeAlert,
-                      onDismiss: drive.dismissActiveAlert,
                     ),
                   ),
                   Padding(
@@ -442,11 +447,15 @@ class _LiveBadge extends StatelessWidget {
     required this.paused,
     required this.arming,
     required this.usingAi,
+    this.onStartNow,
   });
 
   final bool paused;
   final bool arming;
   final bool usingAi;
+
+  /// M7: while waiting to move, a tap starts the trip (parked tests).
+  final VoidCallback? onStartNow;
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +466,7 @@ class _LiveBadge extends StatelessWidget {
       label = 'PAUSED';
     } else if (arming) {
       color = AppColors.sky;
-      label = 'WAITING';
+      label = 'WAITING TO MOVE · TAP TO START';
     } else if (usingAi) {
       color = AppColors.safe;
       label = 'AI LIVE';
@@ -466,7 +475,7 @@ class _LiveBadge extends StatelessWidget {
       label = 'AI OFF';
     }
 
-    return Container(
+    final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
         color: const Color(0xCC12171C),
@@ -493,6 +502,13 @@ class _LiveBadge extends StatelessWidget {
           ),
         ],
       ),
+    );
+
+    if (!arming || onStartNow == null) return badge;
+    return Semantics(
+      button: true,
+      label: 'Start the trip now',
+      child: GestureDetector(onTap: onStartNow, child: badge),
     );
   }
 }

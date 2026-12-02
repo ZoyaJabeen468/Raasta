@@ -146,6 +146,8 @@ class SignInterpreter {
     final runner = _runner;
     if (runner == null || !_rawFloatIo) return _detectPacked(frame);
 
+    final done = Completer<void>();
+    _inFlight = done.future;
     try {
       final outElements = _outShape.fold<int>(1, (a, b) => a * b);
       final flatIn = frame.flatIn;
@@ -162,8 +164,14 @@ class SignInterpreter {
       lastDebug = 'detect error: $e';
       debugPrint('SignInterpreter async detect failed: $e\n$st');
       return const [];
+    } finally {
+      done.complete();
+      if (identical(_inFlight, done.future)) _inFlight = null;
     }
   }
+
+  /// The frame currently running in the background isolate, if any.
+  Future<void>? _inFlight;
 
   /// Returns NMS-filtered detections at or above [confThreshold].
   List<SignDetection> detect(img.Image rgb) =>
@@ -217,13 +225,29 @@ class SignInterpreter {
     );
   }
 
+  /// Frees the model only after a frame still running in the background
+  /// isolate finishes. Freeing it mid-run is a native crash (same bug as the
+  /// hazard model, see YoloM2Interpreter.close).
   void close() {
     _ready = false;
     final runner = _runner;
+    final interpreter = _interpreter;
+    final pending = _inFlight;
     _runner = null;
-    if (runner != null) unawaited(runner.close());
-    _interpreter?.close();
     _interpreter = null;
+    _inFlight = null;
+
+    Future<void> release() async {
+      if (pending != null) {
+        try {
+          await pending.timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+      if (runner != null) await runner.close();
+      interpreter?.close();
+    }
+
+    unawaited(release());
   }
 
   static Float32List _packInput(img.Image image, int size, bool nchw) {

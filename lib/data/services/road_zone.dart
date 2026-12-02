@@ -13,7 +13,7 @@ enum LifeAlert {
   /// "Pedestrian by the roadside."
   roadside,
 
-  /// "Slow down now. Pedestrian ahead…"
+  /// "Slow down. Pedestrian ahead…" (far: "Pedestrian far ahead…")
   normal,
 
   /// "Watch out! Pedestrian close ahead…" — on the road and close.
@@ -48,11 +48,14 @@ class RoadZone {
   /// Roadside people / animals are not spoken below this speed.
   static const roadsideQuietBelowKph = 20.0;
 
-  /// This many people in view is a crowd.
+  /// This many people seen in the last [CameraYoloHazardDetector.crowdWindow]
+  /// is a crowd.
   static const crowdSize = 3;
 
-  /// Inside a crowd, a single person is spoken only above this (SRS: 80%).
-  static const crowdSingleMinConfidence = 0.80;
+  /// Inside a crowd, a single person is spoken only above this. The SRS asked
+  /// for 80%, but at Pass 6 / 416 almost no person scores that high, so
+  /// people in groups were never spoken (video test 3). Report item C8.
+  static const crowdSingleMinConfidence = 0.60;
 
   /// Road half-width at height [y].
   static double halfWidthAt(double y) {

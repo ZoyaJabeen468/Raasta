@@ -244,7 +244,12 @@ class _HazardBoxesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (final box in boxes) {
+    // Surest box first, so when two labels would overlap the surer one is
+    // shown and the other box keeps its frame without a label.
+    final ordered = List<HazardDetection>.of(boxes)
+      ..sort((a, b) => b.confidence.compareTo(a.confidence));
+    final placedTags = <Rect>[];
+    for (final box in ordered) {
       if (!box.hasBox) continue;
       final rect = Rect.fromLTRB(
         box.left! * size.width,
@@ -304,11 +309,12 @@ class _HazardBoxesPainter extends CustomPainter {
 
       final pct = (box.confidence * 100).clamp(0, 99).round();
       final band = box.range?.shortLabel;
+      final name = box.unsureAnimal ? 'Animal' : box.type.label;
       final label = close
-          ? '${box.type.label}  $pct%  ·  CLOSE'
+          ? '$name  $pct%  ·  CLOSE'
           : band != null
-          ? '${box.type.label}  $pct%  ·  $band'
-          : '${box.type.label}  $pct%';
+          ? '$name  $pct%  ·  $band'
+          : '$name  $pct%';
 
       final builder = ui.ParagraphBuilder(
         ui.ParagraphStyle(
@@ -329,9 +335,12 @@ class _HazardBoxesPainter extends CustomPainter {
       var tagTop = rect.top - tagH - 6;
       if (tagTop < 4) tagTop = rect.top + 6;
       final tagLeft = rect.left.clamp(4.0, size.width - tagW - 4);
+      final tagBounds = Rect.fromLTWH(tagLeft, tagTop, tagW, tagH);
+      if (placedTags.any((r) => r.overlaps(tagBounds))) continue;
+      placedTags.add(tagBounds);
 
       final tagRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(tagLeft, tagTop, tagW, tagH),
+        tagBounds,
         const Radius.circular(8),
       );
       canvas.drawRRect(

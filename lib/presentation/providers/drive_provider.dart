@@ -15,6 +15,7 @@ import '../../data/models/vehicle_observation.dart';
 import '../../data/services/camera_yolo_detector.dart';
 import '../../data/services/gps_service.dart';
 import '../../data/services/hazard_detector.dart';
+import '../../data/services/hazard_map.dart';
 import '../../data/services/road_zone.dart';
 import '../../data/services/sign_detector.dart';
 import '../../data/services/traffic_flow_estimator.dart';
@@ -49,7 +50,9 @@ class DriveProvider extends ChangeNotifier {
     SignDetector? signs,
     Random? random,
     VoidCallback? haptic,
-  }) : _detector = detector ?? SimulatedHazardDetector(),
+    HazardMap? hazardMap,
+  }) : _hazardMap = hazardMap ?? HazardMap(LocalHazardMapStore()),
+       _detector = detector ?? SimulatedHazardDetector(),
        _tts = tts ?? TtsService(),
        _gps = gps ?? GpsService(),
        _wrongWay = wrongWay ?? WrongWayService(),
@@ -59,6 +62,7 @@ class DriveProvider extends ChangeNotifier {
        _haptic = haptic ?? _defaultHaptic;
 
   final HazardDetector _detector;
+  final HazardMap _hazardMap;
   final SignDetector _signs;
   final TtsService _tts;
   final GpsService _gps;
@@ -112,6 +116,7 @@ class DriveProvider extends ChangeNotifier {
   double _maxSpeedKph = 0;
   int _speedLimitKph = defaultSpeedLimitKph;
   int _overspeedCount = 0;
+  int _overspeedSeconds = 0;
   bool _wasOverspeed = false;
   bool _usingGps = false;
   bool _settingsVoicePreferred = true;
@@ -142,6 +147,7 @@ class DriveProvider extends ChangeNotifier {
   double get speedKph => _speedKph;
   double get maxSpeedKph => _maxSpeedKph;
   int get overspeedCount => _overspeedCount;
+  int get overspeedSeconds => _overspeedSeconds;
   int get speedLimitKph => _speedLimitKph;
   bool get isOverspeed => _speedKph > speedLimitKph;
   bool get usingGps => _usingGps;
@@ -283,10 +289,17 @@ class DriveProvider extends ChangeNotifier {
     }
     _syncDetectorSpeed();
 
-    // Opening Drive is the start. Don't wait for a second tap or for
-    // speed to climb past the old arming threshold.
+    // M7: camera and alerts start now. With GPS the trip itself (clock,
+    // distance, counts) starts at [tripStartKph]; "Start now" overrides.
+    // Without GPS (indoor demo) there is no speed to wait for.
     await _ensureDetectorListening();
-    await _beginActiveTrip(alreadyDetecting: true);
+    if (_usingGps) {
+      _status = DriveStatus.arming;
+      _updateWakelock();
+      notifyListeners();
+    } else {
+      await _beginActiveTrip(alreadyDetecting: true);
+    }
 
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _pauseIfAlreadyBackgrounded();
@@ -344,6 +357,7 @@ class DriveProvider extends ChangeNotifier {
     _stationarySince = null;
     _updateWakelock();
     notifyListeners();
+    unawaited(_startHazardMemory());
 
     if (!alreadyDetecting) {
       await _ensureDetectorListening();
@@ -395,6 +409,7 @@ class DriveProvider extends ChangeNotifier {
       distanceMeters: _distanceMeters,
       maxSpeedKph: _maxSpeedKph,
       overspeedCount: _overspeedCount,
+      overspeedSeconds: _overspeedSeconds,
       hazards: Map<HazardType, int>.from(_counts),
     );
   }
@@ -494,6 +509,7 @@ class DriveProvider extends ChangeNotifier {
     _syncDetectorSpeed();
     _maxSpeedKph = 0;
     _overspeedCount = 0;
+    _overspeedSeconds = 0;
     _wasOverspeed = false;
     _events.clear();
     _counts.clear();
@@ -518,6 +534,7 @@ class DriveProvider extends ChangeNotifier {
     _flowReading = TrafficFlowReading.none;
     _wrongWayActive = false;
     _crowdUntil = null;
+    _memoryWarnedAt.clear();
   }
 
   void _onGpsSample(GpsSample sample) {
@@ -532,6 +549,9 @@ class DriveProvider extends ChangeNotifier {
       sample.headingDegrees,
       sample.headingAccuracyDeg,
     );
+    _lastLatitude = sample.latitude;
+    _lastLongitude = sample.longitude;
+    if (_status == DriveStatus.running) _checkHazardMemory(sample);
 
     if (_status == DriveStatus.arming && _speedKph >= tripStartKph) {
       unawaited(_beginActiveTrip(alreadyDetecting: true));
@@ -563,6 +583,10 @@ class DriveProvider extends ChangeNotifier {
 
     // Integrate distance for this 1-second slice.
     _distanceMeters += _speedKph * 1000 / 3600;
+
+    // M7: time over the limit feeds the safety score. Real GPS speed only,
+    // same rule as the overspeed alert.
+    if (_usingGps && isOverspeed) _overspeedSeconds++;
 
     // M6: one tick per second so confirm timers stay accurate.
     _handleWrongWayLogic(
@@ -721,13 +745,9 @@ class DriveProvider extends ChangeNotifier {
     // Never count or speak unless the live TFLite model is running.
     if (!usingRealtimeModel) return;
 
-    // First detection while waiting for motion → start the trip (good for demos).
-    if (_status == DriveStatus.arming) {
-      _status = DriveStatus.running;
-      _startedAt = DateTime.now();
-      _stationarySince = null;
-      _updateWakelock();
-    }
+    // M7: while waiting to move (GPS on, under 5 km/h) alerts still work,
+    // but nothing is logged: the trip starts when the car moves.
+    final logging = _status == DriveStatus.running;
 
     final now = DateTime.now();
     final eta = _etaSeconds(detection.range);
@@ -759,10 +779,14 @@ class DriveProvider extends ChangeNotifier {
       roadside: life == LifeAlert.roadside,
       urgent: life == LifeAlert.urgent,
       crowd: life == LifeAlert.crowd,
+      unsureAnimal: detection.unsureAnimal,
     );
     // Every confirmed hazard counts for the trip log (A8), spoken or not.
-    _events.add(event);
-    _counts[detection.type] = (_counts[detection.type] ?? 0) + 1;
+    if (logging) {
+      _events.add(event);
+      _counts[detection.type] = (_counts[detection.type] ?? 0) + 1;
+      _rememberHazard(detection, now);
+    }
 
     // Silent ones were counted only: voice cooldown, another hazard has the
     // slot, a roadside one at low speed, or a weak box inside a crowd. The
@@ -774,7 +798,7 @@ class DriveProvider extends ChangeNotifier {
 
     _enqueueAlert(DriveAlert.hazard(event));
 
-    if (voiceEnabled) {
+    if (voiceEnabled && !_memoryJustWarned(detection.type, now)) {
       // Extra guard against bilingual double-spam from rapid events.
       unawaited(
         _tts.announceHazard(
@@ -786,15 +810,115 @@ class DriveProvider extends ChangeNotifier {
           roadside: event.roadside,
           urgent: event.urgent,
           crowd: event.crowd,
+          unsureAnimal: event.unsureAnimal,
         ),
       );
     }
   }
 
-  /// After a "Crowd ahead" warning, single people need 80% confidence to
-  /// speak for this long (SRS: fewer false alarms in crowded areas).
+  /// After a "Crowd ahead" warning, single people need
+  /// [RoadZone.crowdSingleMinConfidence] to speak for this long (fewer false
+  /// alarms in crowded areas).
   static const crowdHold = Duration(seconds: 10);
   DateTime? _crowdUntil;
+
+  // ----------------------------------------------------- GPS hazard memory
+
+  double? _lastLatitude;
+  double? _lastLongitude;
+  bool _hazardMemoryReady = false;
+
+  /// When memory last warned about each road hazard type. The live alert for
+  /// the same type right after keeps its card but not its voice, so one
+  /// pothole is not announced twice.
+  final Map<HazardType, DateTime> _memoryWarnedAt = {};
+  static const memoryVoiceQuiet = Duration(seconds: 20);
+
+  bool _memoryJustWarned(HazardType type, DateTime now) {
+    final at = _memoryWarnedAt[type];
+    return at != null && now.difference(at) < memoryVoiceQuiet;
+  }
+
+  Future<void> _startHazardMemory() async {
+    try {
+      await _hazardMap.load(DateTime.now());
+      _hazardMap.startTrip();
+      _hazardMemoryReady = true;
+    } catch (e) {
+      // Storage not open (tests / first launch error): drive without memory.
+      debugPrint('Hazard memory off: $e');
+      _hazardMemoryReady = false;
+    }
+  }
+
+  /// Saves a confirmed road hazard at the car's GPS position.
+  void _rememberHazard(HazardDetection detection, DateTime now) {
+    final lat = _lastLatitude;
+    final lng = _lastLongitude;
+    if (!_hazardMemoryReady || !_usingGps || lat == null || lng == null) {
+      return;
+    }
+    unawaited(
+      _hazardMap.record(
+        type: detection.type,
+        confidence: detection.confidence,
+        latitude: lat,
+        longitude: lng,
+        headingDegrees: _lastHeadingAccurate ? _lastHeadingDegrees : null,
+        at: now,
+      ),
+    );
+  }
+
+  /// On each GPS sample: warn about a saved hazard ahead, and forget ones the
+  /// camera passed without seeing again (repaired).
+  void _checkHazardMemory(GpsSample sample) {
+    if (!_hazardMemoryReady) return;
+    final heading = _lastHeadingAccurate ? sample.headingDegrees : null;
+    unawaited(
+      _hazardMap.updatePasses(
+        latitude: sample.latitude,
+        longitude: sample.longitude,
+        headingDegrees: heading,
+        cameraOn: usingRealtimeModel,
+        now: DateTime.now(),
+      ),
+    );
+    final ahead = _hazardMap.nextWarning(
+      latitude: sample.latitude,
+      longitude: sample.longitude,
+      headingDegrees: heading,
+      speedKph: _speedKph,
+    );
+    if (ahead == null || !_hazardAlerts) return;
+
+    final eta = (ahead.distanceMeters / (_speedKph / 3.6)).round().clamp(2, 30);
+    final event = HazardEvent(
+      type: ahead.hazard.type,
+      at: DateTime.now(),
+      confidence: 1,
+      speedKph: _speedKph,
+      distanceMeters: ahead.distanceMeters,
+      etaSeconds: eta,
+      fromMemory: true,
+    );
+    // Not counted in the trip log: the camera has not seen it on this trip.
+    _memoryWarnedAt[ahead.hazard.type] = DateTime.now();
+    _enqueueAlert(DriveAlert.hazard(event));
+    if (voiceEnabled) {
+      unawaited(
+        _tts.announceHazard(
+          ahead.hazard.type,
+          _language,
+          etaSeconds: eta,
+        ),
+      );
+    }
+    debugPrint(
+      'Hazard memory: ${ahead.hazard.type.name} '
+      '${ahead.distanceMeters.round()} m ahead (seen ${ahead.hazard.seenCount}x)',
+    );
+  }
 
   /// Band plus GPS speed, not a measured range. Null when nearly stopped.
   int? _etaSeconds(HazardRange? range) {

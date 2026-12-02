@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../models/hazard_type.dart';
 import '../models/vehicle_observation.dart';
 import 'hazard_detector.dart';
+import 'road_zone.dart';
 import 'yolo_frame_worker.dart';
 import 'yolo_m2_interpreter.dart';
 
@@ -55,9 +56,26 @@ class CameraYoloHazardDetector extends ChangeNotifier
   static const _classCooldown = Duration(seconds: 6);
   static const _slotCooldown = Duration(seconds: 4);
 
-  static const _requiredStreak = 1;
+  /// Frames a hazard must be seen in before it is announced, unless one
+  /// frame is at least [singleFrameConfidence] sure.
+  static const _requiredStreak = 2;
   static const _animalStreak = 2;
-  static const _personStreak = 1;
+  static const _personStreak = 2;
+
+  /// One frame is enough above this (was 0.48; flicker boxes such as a water
+  /// splash read as a pothole at 0.51 were announced).
+  static const singleFrameConfidence = 0.55;
+
+  /// At or above this speed a pothole or speed bump is announced on its
+  /// first frame (D1).
+  static const firstFrameRoadKph = 20.0;
+
+  /// People seen within this time count toward one group / crowd (C1).
+  static const crowdWindow = Duration(seconds: 2);
+
+  /// A crowd may break the pedestrian gap at most this often.
+  static const crowdRepeat = Duration(seconds: 10);
+  DateTime? _lastCrowdAt;
 
   /// An animal seen in only one frame must be at least this sure (C2).
   /// Below it, two frames are needed, so a single false box stays silent.
@@ -437,9 +455,16 @@ class CameraYoloHazardDetector extends ChangeNotifier
     _HazardTrack? life;
     var roadScore = -1.0e9;
     var lifeScore = -1.0e9;
+    // C1: a group that grew to a crowd may speak once even inside the
+    // pedestrian gap, or "Crowd ahead" never came after "Pedestrian ahead".
+    final crowdDue = _groupSize(HazardType.person, now) >= RoadZone.crowdSize &&
+        (_lastCrowdAt == null || now.difference(_lastCrowdAt!) >= crowdRepeat);
     for (final t in fresh) {
+      final crowdNow = crowdDue && t.type == HazardType.person;
       final lastClass = _lastAlertAt[t.type.name];
-      if (lastClass != null && now.difference(lastClass) < _classCooldown) {
+      if (!crowdNow &&
+          lastClass != null &&
+          now.difference(lastClass) < _classCooldown) {
         continue;
       }
       final score = _alertPriority(t.toDetection());
@@ -451,11 +476,14 @@ class CameraYoloHazardDetector extends ChangeNotifier
         life = t;
       }
     }
+    final lifeIsCrowd = crowdDue && life?.type == HazardType.person;
     if (life != null &&
+        !lifeIsCrowd &&
         _lastLifeSlotAt != null &&
         now.difference(_lastLifeSlotAt!) < _slotCooldown) {
       life = null;
     }
+    if (life != null && lifeIsCrowd) _lastCrowdAt = now;
     if (road != null &&
         _lastRoadSlotAt != null &&
         now.difference(_lastRoadSlotAt!) < _slotCooldown) {
@@ -473,12 +501,16 @@ class CameraYoloHazardDetector extends ChangeNotifier
   }
 
   /// Hazards of [type] seen in this frame that are confirmed or counted.
-  int _groupSize(HazardType type) {
+  /// People count over the last [crowdWindow]: at ~1 fps one frame often
+  /// caught only part of a group (C1).
+  int _groupSize(HazardType type, DateTime now) {
     var n = 0;
     for (final t in _tracks) {
-      if (t.type == type && t.missed == 0 && (t.counted || _readyToAnnounce(t))) {
-        n++;
-      }
+      if (t.type != type || !(t.counted || _readyToAnnounce(t))) continue;
+      final recent = type == HazardType.person
+          ? now.difference(t.lastSeen) <= crowdWindow
+          : t.missed == 0;
+      if (recent) n++;
     }
     return math.max(1, n);
   }
@@ -493,7 +525,7 @@ class CameraYoloHazardDetector extends ChangeNotifier
     }
     final det = track.toDetection(
       announce: speak,
-      groupCount: speak ? _groupSize(track.type) : 1,
+      groupCount: speak ? _groupSize(track.type, now) : 1,
     );
     // Its own entry: two hazards confirmed in the same frame must not share
     // one memory, or the first would be counted again when seen next.
@@ -506,15 +538,32 @@ class CameraYoloHazardDetector extends ChangeNotifier
     );
   }
 
-  static bool _readyToAnnounce(_HazardTrack t) {
+  bool _readyToAnnounce(_HazardTrack t) {
     if (YoloM2Interpreter.isAnimal(t.type)) {
+      // A4: an animal close ahead on the road is announced at once; at ~1 fps
+      // one that steps out suddenly is gone before a second frame.
+      if (t.range == HazardRange.near &&
+          RoadZone.placementOf(t.toDetection()) == Placement.onRoad) {
+        return true;
+      }
       // C2: two frames, unless one frame is very sure.
       return t.hits >= _animalStreak ||
           t.confidence >= animalSingleFrameConfidence;
     }
+    // D1: potholes and bumps at speed go on the first frame; waiting for a
+    // second one cost ~1 s (11 m at 40 km/h). Cracks stay on two (D2).
+    if ((t.type == HazardType.pothole || t.type == HazardType.speedBump) &&
+        speedKph >= firstFrameRoadKph) {
+      return true;
+    }
+    // A huge "person" box (often a tree or a face) always needs two frames.
+    if (t.type == HazardType.person &&
+        t.area > YoloM2Interpreter.bigPersonArea) {
+      return t.hits >= _personStreak;
+    }
     if (t.hits >= _confirmNeed(t.type)) return true;
-    // One strong frame is enough when the overlay already locked on.
-    if (t.hits >= 1 && t.confidence >= 0.48) return true;
+    // One strong frame is enough.
+    if (t.hits >= 1 && t.confidence >= singleFrameConfidence) return true;
     return false;
   }
 
@@ -619,6 +668,7 @@ class _HazardTrack {
        confidence = hit.confidence,
        distanceMeters = hit.distanceMeters,
        range = hit.range,
+       unsureAnimal = hit.unsureAnimal,
        lastSeen = at;
 
   final int id;
@@ -633,6 +683,14 @@ class _HazardTrack {
   int hits = 1;
   int missed = 0;
   DateTime lastSeen;
+
+  /// Box area as a share of the frame.
+  double get area => (right - left) * (bottom - top);
+
+  /// A3: the model is unsure which animal this is (low top score, or the
+  /// kind changed between frames, e.g. cow then goat).
+  bool unsureAnimal;
+  bool _kindChanged = false;
 
   /// Already emitted (and so counted in the trip log) once.
   bool counted = false;
@@ -649,10 +707,17 @@ class _HazardTrack {
       bottom: bottom,
       announce: announce,
       groupCount: groupCount,
+      unsureAnimal: unsureAnimal,
     );
   }
 
   void observe(HazardDetection hit, DateTime at) {
+    if (YoloM2Interpreter.isAnimal(type) &&
+        YoloM2Interpreter.isAnimal(hit.type) &&
+        type != hit.type) {
+      _kindChanged = true;
+    }
+    unsureAnimal = _kindChanged || hit.unsureAnimal;
     const a = CameraYoloHazardDetector._boxSmooth;
     left = left + (hit.left! - left) * a;
     top = top + (hit.top! - top) * a;

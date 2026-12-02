@@ -15,6 +15,7 @@ class LocalStore {
   static const _usersBox = 'users';
   static const _tripsBox = 'trips';
   static const _driversBox = 'drivers';
+  static const _hazardMapBox = 'hazard_map';
 
   static const _introSeenKey = 'intro_seen';
   static const _onboardingDoneKey = 'onboarding_done';
@@ -33,6 +34,7 @@ class LocalStore {
     await Hive.openBox(_usersBox);
     await Hive.openBox(_tripsBox);
     await Hive.openBox(_driversBox);
+    await Hive.openBox(_hazardMapBox);
     _ready = true;
   }
 
@@ -95,6 +97,21 @@ class LocalStore {
         .toList();
     await box.deleteAll(keys);
   }
+
+  // ----------------------------------------------------- GPS hazard memory
+
+  /// Road hazards saved with their location (shared by everyone who drives
+  /// with this phone: they describe the road, not the driver).
+  List<Map<dynamic, dynamic>> savedHazards() => [
+        for (final v in _box(_hazardMapBox).values)
+          if (v is Map) Map<dynamic, dynamic>.from(v),
+      ];
+
+  Future<void> putSavedHazard(String id, Map<String, dynamic> value) =>
+      _box(_hazardMapBox).put(id, value);
+
+  Future<void> deleteSavedHazard(String id) =>
+      _box(_hazardMapBox).delete(id);
 
   // -------------------------------------------------------- driver details
 

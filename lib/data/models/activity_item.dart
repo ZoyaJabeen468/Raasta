@@ -30,6 +30,7 @@ class ActivityItem {
     required this.at,
     required this.icon,
     required this.tint,
+    this.emoji,
   });
 
   final ActivityKind kind;
@@ -37,6 +38,9 @@ class ActivityItem {
   final String subtitle;
   final DateTime at;
   final IconData icon;
+
+  /// Animal emoji to show instead of [icon] (cow, goat…).
+  final String? emoji;
   final Color tint;
 
   /// Builds the feed newest-first from trip history.
@@ -67,6 +71,7 @@ class ActivityItem {
                 .join('   '),
             at: trip.startedAt.add(const Duration(seconds: 1)),
             icon: top.first.key.icon,
+            emoji: top.first.key.emoji,
             tint: top.first.key.color,
           ),
         );

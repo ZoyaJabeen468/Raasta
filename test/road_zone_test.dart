@@ -99,7 +99,8 @@ void main() {
     });
 
     test('inside a crowd a weak single person stays quiet', () {
-      expect(decide(crowd: true, conf: 0.6), LifeAlert.silent);
+      // Gate lowered 0.80 -> 0.60 after video test 3 (report item C8).
+      expect(decide(crowd: true, conf: 0.5), LifeAlert.silent);
     });
 
     test('inside a crowd a sure single person still speaks', () {
@@ -140,7 +141,7 @@ void main() {
 
     test('normal person sentence is unchanged', () {
       expect(HazardPhrases.english(HazardType.person, etaSeconds: 4),
-          'Slow down now. Pedestrian ahead, about 4 seconds.');
+          'Slow down. Pedestrian ahead, about 4 seconds.');
     });
   });
 

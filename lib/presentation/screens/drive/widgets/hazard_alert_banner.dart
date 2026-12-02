@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../data/models/hazard_event.dart';
 import '../../../../data/models/hazard_type.dart';
+import '../../../widgets/hazard_glyph.dart';
 
 /// Large transient warning that animates in when a hazard is detected.
 class HazardAlertBanner extends StatelessWidget {
@@ -68,7 +69,16 @@ class _Card extends StatelessWidget {
               color: Colors.white.withValues(alpha: 0.22),
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(event.type.icon, color: Colors.white, size: 30),
+            child: Center(
+              child: HazardGlyph(
+                icon: event.type.icon,
+                emoji: event.unsureAnimal && event.type.emoji != null
+                    ? HazardType.unsureAnimalEmoji
+                    : event.type.emoji,
+                color: Colors.white,
+                size: 30,
+              ),
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(

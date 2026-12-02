@@ -61,9 +61,16 @@ class YoloFrameWorker {
   int lastInferMs = 0;
   int lastPostMs = 0;
 
-  /// Short form for the debug chip and log, e.g. "prep 140 · model 980 · post 6 ms".
+  /// T5: brightness (0-255) of the last frame and the night boost used.
+  double lastLuma = -1;
+  double lastGamma = 1.0;
+
+  /// Short form for the debug chip and log, e.g.
+  /// "prep 140 · model 980 · post 6 ms · light 42 boost 0.62".
   String get timing =>
-      'prep $lastPrepMs · model $lastInferMs · post $lastPostMs ms';
+      'prep $lastPrepMs · model $lastInferMs · post $lastPostMs ms · '
+      'light ${lastLuma.round()} '
+      '${lastGamma < 0.999 ? 'boost ${lastGamma.toStringAsFixed(2)}' : 'no boost'}';
 
   /// Which accelerator the model runs on (cpu, xnnpack, gpu).
   String get accelerator => _yolo.accelerator;
@@ -95,6 +102,8 @@ class YoloFrameWorker {
       final pre = await _preprocess(frame, inputSize, nchw);
       if (pre == null) return null;
       lastPrepMs = clock.elapsedMilliseconds;
+      lastLuma = pre.meanLuma;
+      lastGamma = pre.gamma;
 
       clock.reset();
       final output = await _yolo.runModelAsync(pre.flatIn);
@@ -217,6 +226,8 @@ class YoloFrameWorker {
         gain: (message['gain'] as num).toDouble(),
         padX: (message['padX'] as num).toDouble(),
         padY: (message['padY'] as num).toDouble(),
+        meanLuma: (message['luma'] as num?)?.toDouble() ?? -1,
+        gamma: (message['gamma'] as num?)?.toDouble() ?? 1.0,
       ),
     );
   }
@@ -284,6 +295,8 @@ void _prepIsolateMain(SendPort replies) {
         'gain': pre.gain,
         'padX': pre.padX,
         'padY': pre.padY,
+        'luma': pre.meanLuma,
+        'gamma': pre.gamma,
       });
     } catch (e) {
       replies.send(<String, Object?>{'id': id, 'ok': false, 'err': '$e'});
@@ -373,6 +386,38 @@ YoloPreProcessResult? _yuvToTensor(
   final vLast = v.length - 1;
   const inv = 1 / 255.0;
 
+  // Sensor index of upright pixel (rx, ry). Matches img.copyRotate so boxes
+  // line up with the old path.
+  int srcIndex(int rx, int ry) {
+    switch (rotation) {
+      case 90:
+        return (h - 1 - rx) * yStride + ry;
+      case 180:
+        return (h - 1 - ry) * yStride + (w - 1 - rx);
+      case 270:
+        return rx * yStride + (w - 1 - ry);
+      default:
+        return ry * yStride + rx;
+    }
+  }
+
+  // T5 night boost: measure the brightness of the area the model sees, on a
+  // sparse grid, and brighten the luma channel if it is dark.
+  var lumaSum = 0;
+  var lumaN = 0;
+  const step = NightBoost.sampleStep;
+  for (var oy = step ~/ 2; oy < nh; oy += step) {
+    for (var ox = step ~/ 2; ox < nw; ox += step) {
+      final yi = srcIndex(rxs[ox], rys[oy]);
+      if (yi >= yLen) continue;
+      lumaSum += yPlane[yi];
+      lumaN++;
+    }
+  }
+  final meanLuma = lumaN == 0 ? 255.0 : lumaSum / lumaN;
+  final gamma = NightBoost.gammaFor(meanLuma);
+  final lut = NightBoost.tableFor(gamma);
+
   for (var oy = 0; oy < nh; oy++) {
     final ry = rys[oy];
     final rowBase = (dy + oy) * size + dx;
@@ -397,7 +442,7 @@ YoloPreProcessResult? _yuvToTensor(
       }
       final yi = sy * yStride + sx;
       if (yi >= yLen) continue;
-      final yp = yPlane[yi];
+      final yp = lut == null ? yPlane[yi] : lut[yPlane[yi]];
       final uvi = (sy >> 1) * uvStride + (sx >> 1) * uvPixel;
       final up = u[uvi > uLast ? uLast : uvi] - 128;
       final vp = v[uvi > vLast ? vLast : uvi] - 128;
@@ -426,6 +471,8 @@ YoloPreProcessResult? _yuvToTensor(
     gain: scale,
     padX: dx.toDouble(),
     padY: dy.toDouble(),
+    meanLuma: meanLuma,
+    gamma: gamma,
   );
 }
 

@@ -169,6 +169,7 @@ class TtsService {
     bool roadside = false,
     bool urgent = false,
     bool crowd = false,
+    bool unsureAnimal = false,
   }) async {
     final speech = _HazardSpeech(
       type: type,
@@ -179,6 +180,7 @@ class TtsService {
       roadside: roadside,
       urgent: urgent,
       crowd: crowd,
+      unsureAnimal: unsureAnimal,
     );
     if (type == HazardType.crack && _speaking) return;
     if (_speaking) {
@@ -220,6 +222,7 @@ class TtsService {
           roadside: next.roadside,
           urgent: next.urgent,
           crowd: next.crowd,
+          unsureAnimal: next.unsureAnimal,
         );
       }
     }
@@ -235,6 +238,7 @@ class TtsService {
       roadside: s.roadside,
       urgent: s.urgent,
       crowd: s.crowd,
+      unsureAnimal: s.unsureAnimal,
     );
     final ur = HazardPhrases.urdu(
       s.type,
@@ -244,6 +248,7 @@ class TtsService {
       roadside: s.roadside,
       urgent: s.urgent,
       crowd: s.crowd,
+      unsureAnimal: s.unsureAnimal,
     );
     if (language == LanguagePreference.english) {
       await _setEnglish();
@@ -400,8 +405,10 @@ class _HazardSpeech {
     this.roadside = false,
     this.urgent = false,
     this.crowd = false,
+    this.unsureAnimal = false,
   });
 
+  final bool unsureAnimal;
   final HazardType type;
   final LanguagePreference language;
   final HazardRange? range;

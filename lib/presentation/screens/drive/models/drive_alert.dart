@@ -95,6 +95,7 @@ class DriveAlert {
       return 'SIGN';
     }
     final type = event?.type;
+    if (event?.fromMemory == true) return 'SAVED HAZARD';
     if (type == HazardType.wrongWay) return 'DANGER';
     if (event?.urgent == true) return 'DANGER';
     if (event?.crowd == true) return 'CROWD';
@@ -113,6 +114,16 @@ class DriveAlert {
       return sign?.sign.icon ?? Icons.traffic_rounded;
     }
     return event!.type.icon;
+  }
+
+  /// Animal emoji for hazard alerts; null for everything else.
+  String? get emoji {
+    if (kind != DriveAlertKind.hazard || event == null) return null;
+    final e = event!;
+    if (e.unsureAnimal && e.type.emoji != null) {
+      return HazardType.unsureAnimalEmoji;
+    }
+    return e.type.emoji;
   }
 
   Color get tint {
@@ -136,6 +147,7 @@ class DriveAlert {
       return d.ocrTitle ??
           (d.ocrSpeedLimit != null ? 'Limit ${d.ocrSpeedLimit}' : d.sign.title);
     }
+    if (event!.unsureAnimal && event!.type.emoji != null) return 'Animal';
     return event!.type.label;
   }
 
@@ -172,6 +184,15 @@ class DriveAlert {
       return '$pct% confidence';
     }
     if (kind != DriveAlertKind.hazard || event == null) return null;
+    if (event!.fromMemory) {
+      final m = event!.distanceMeters?.round();
+      final eta = event!.etaSeconds;
+      return [
+        'From earlier drive',
+        if (m != null) '$m m',
+        if (eta != null) '~${eta}s',
+      ].join(' · ');
+    }
     final pct = (event!.confidence * 100).clamp(0, 99).round();
     final band = event!.range?.shortLabel;
     final eta = event!.etaSeconds;

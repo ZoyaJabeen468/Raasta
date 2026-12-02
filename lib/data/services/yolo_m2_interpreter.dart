@@ -19,6 +19,8 @@ class YoloPreProcessResult {
     required this.gain,
     required this.padX,
     required this.padY,
+    this.meanLuma = -1,
+    this.gamma = 1.0,
   });
   final Float32List flatIn;
   final int frameW;
@@ -27,6 +29,50 @@ class YoloPreProcessResult {
   final double gain;
   final double padX;
   final double padY;
+
+  /// T5: average brightness (0-255) of the area the model saw, -1 if not
+  /// measured, and the night boost used (1.0 = no change).
+  final double meanLuma;
+  final double gamma;
+}
+
+/// T5 night boost: brightens dark frames before the model sees them.
+///
+/// Frames at or above [targetLuma] are left alone. Darker frames get a gamma
+/// curve that lifts their average toward [targetLuma]; it lifts shadows more
+/// than lights, so street lamps and sky do not wash out. The boost grows
+/// smoothly as the frame gets darker (no on/off flicker at dusk) and stops at
+/// [minGamma] so a near-black frame does not turn into noise.
+class NightBoost {
+  NightBoost._();
+
+  /// Average brightness (0-255) at which the boost switches off.
+  static const targetLuma = 90.0;
+
+  /// Strongest curve allowed (smaller = brighter).
+  static const minGamma = 0.45;
+
+  /// Sample every [sampleStep]th pixel in each direction when measuring.
+  static const sampleStep = 8;
+
+  /// Gamma for a frame whose average brightness is [meanLuma] (0-255).
+  /// 1.0 means no change.
+  static double gammaFor(double meanLuma) {
+    if (meanLuma >= targetLuma) return 1.0;
+    final m = meanLuma.clamp(1.0, 254.0) / 255.0;
+    final g = math.log(targetLuma / 255.0) / math.log(m);
+    return g.clamp(minGamma, 1.0);
+  }
+
+  /// 256-entry brightness table for [gamma], or null when [gamma] is 1.0.
+  static Uint8List? tableFor(double gamma) {
+    if (gamma >= 0.999) return null;
+    final t = Uint8List(256);
+    for (var i = 0; i < 256; i++) {
+      t[i] = (255.0 * math.pow(i / 255.0, gamma)).round().clamp(0, 255);
+    }
+    return t;
+  }
 }
 
 class YoloPostProcessData {
@@ -115,12 +161,32 @@ class YoloM2Interpreter {
   static const confThreshold = 0.42;
   /// Same as pothole. 0.50 was dropping real painted breakers (0.43–0.49).
   static const speedBumpThreshold = 0.42;
-  /// Pass 5 crack mAP50 is 0.18. A slightly lower gate surfaces more of
-  /// the weak class; sky / dashboard filters still cut lane-line FPs.
-  static const crackThreshold = 0.34;
+  /// Pass 6 crack mAP50 is 0.31 at 416, so weak crack boxes are mostly noise:
+  /// the old 0.34 gate gave "Crack" at 36–58% on smooth road in the video
+  /// test (2026-12-01). No small-box discount for cracks either.
+  static const crackThreshold = 0.45;
   static const personThreshold = 0.40;
-  static const animalThreshold = 0.58;
+
+  /// Was 0.58: real cows at 0.41–0.46, a horse at 0.57 and a dog at 0.43
+  /// were all dropped in the video test (Pass 6 at 416 scores lower).
+  static const animalThreshold = 0.45;
   static const iouThreshold = 0.45;
+
+  /// A2: summed animal scores at one spot this high mean "an animal is
+  /// there" even when no single kind passes on its own.
+  static const animalSumThreshold = 0.55;
+
+  /// A3: below this the top kind is a guess, so it is called "Animal".
+  static const animalSureType = 0.60;
+
+  /// Confidence for an animal box, and whether its kind is uncertain.
+  /// [best] is the top animal class score, [sum] all animal class scores.
+  static ({double score, bool unsure}) animalScore(double best, double sum) {
+    if (best < animalSumThreshold && sum >= animalSumThreshold) {
+      return (score: math.min(sum, 0.95), unsure: true);
+    }
+    return (score: best, unsure: best < animalSureType);
+  }
 
   /// Top share of the upright frame the model never sees: sky and treetops
   /// (T2 / B5). The road part then fills more of the model input, so far
@@ -144,19 +210,62 @@ class YoloM2Interpreter {
         type == HazardType.goat;
   }
 
+  // ---- False-alarm rules (phone video test, 2026-12-01) ----
+
+  /// A person box bigger than this share of the frame is "huge" (a tree read
+  /// as a person scored 0.63 at about 0.22 of the frame).
+  static const bigPersonArea = 0.12;
+
+  /// Confidence a huge person box needs.
+  static const bigPersonThreshold = 0.65;
+
+  /// Nobody on a real road fills this much of the frame; faces in vlogs did.
+  static const maxPersonArea = 0.30;
+
+  /// A cat box bigger than this is a misread (dark patch read as a cat).
+  static const maxSmallAnimalArea = 0.10;
+
+  /// Animal boxes wider than this (width / height) are misreads.
+  static const maxAnimalAspect = 3.0;
+
+  /// C9: rare classes that caused false alerts need more confidence.
+  static const rareAnimalThreshold = 0.65;
+
+  /// A same-type box this much inside a bigger one is the same object.
+  static const containedFraction = 0.70;
+
+  /// A person box overlapping a vehicle box this much is the vehicle.
+  static const personOnVehicleIou = 0.50;
+
+  /// ...when the vehicle is at most this much less sure than the person.
+  static const personOnVehicleMargin = 0.10;
+
+  /// A person box this much inside a two- or three-wheeler box is its rider.
+  static const riderOverlap = 0.35;
+
+  /// A crack / pothole box this much inside a vehicle box is on the vehicle.
+  static const damageOnVehicleShare = 0.60;
+
   static double thresholdFor(HazardType type, {double? areaFrac}) {
     var t = confThreshold;
     if (type == HazardType.speedBump) t = speedBumpThreshold;
     if (type == HazardType.crack) t = crackThreshold;
     if (isAnimal(type)) t = animalThreshold;
+    // Buffalo is common here and was missed, so only cat keeps the high gate.
+    if (type == HazardType.cat) t = rareAnimalThreshold;
     if (type == HazardType.person) t = personThreshold;
+    if (type == HazardType.person &&
+        areaFrac != null &&
+        areaFrac > bigPersonArea) {
+      return bigPersonThreshold;
+    }
     // Small distant boxes are weaker; do not relax animals (false positives).
     if (areaFrac != null &&
         areaFrac < 0.01 &&
         !isAnimal(type) &&
+        type != HazardType.crack &&
         (type.isRoadHazard || type == HazardType.person)) {
-      final floor = type == HazardType.crack ? 0.30 : 0.36;
-      t = math.max(floor, t - 0.08);
+      t = math.max(0.36, t - 0.08);
     }
     return t;
   }
@@ -183,12 +292,16 @@ class YoloM2Interpreter {
 
   IsolateInterpreter? _isolateRunner;
 
-  /// Accelerator to try first (T2 / A1): `xnnpack` (default), `gpu` or `cpu`.
+  /// Accelerator to try first (T2 / A1): `cpu` (default), `gpu` or `xnnpack`.
   /// Set at build time for phone tests, e.g.
   /// `flutter build apk --profile --dart-define=RAASTA_ACCEL=gpu`.
-  /// If it fails to load, the model falls back to plain CPU.
+  /// A load error falls back to plain CPU, but a native crash cannot be
+  /// caught: the explicit `xnnpack` delegate crashes (SIGSEGV in
+  /// TfLiteXNNPackDelegateCreateWithThreadpool) with tflite_flutter 0.12.1 on
+  /// the test phone, so it is opt-in only. Plain CPU already uses TFLite's
+  /// built-in XNNPack for float models.
   static const accelRequest =
-      String.fromEnvironment('RAASTA_ACCEL', defaultValue: 'xnnpack');
+      String.fromEnvironment('RAASTA_ACCEL', defaultValue: 'cpu');
 
   /// CPU threads. `--dart-define=RAASTA_THREADS=6` to try more.
   static const threadCount =
@@ -275,7 +388,7 @@ class YoloM2Interpreter {
     if (_ready) return true;
     if (kIsWeb) return false;
     try {
-      for (final accel in {accelRequest, 'cpu'}) {
+      for (final accel in [accelRequest, if (accelRequest != 'cpu') 'cpu']) {
         try {
           final interpreter = await Interpreter.fromAsset(
             assetPath,
@@ -354,16 +467,26 @@ class YoloM2Interpreter {
   Future<Float32List?> runModelAsync(Float32List flatIn) async {
     final runner = _isolateRunner;
     if (runner == null || !_ready) return runModel(flatIn);
+    final done = Completer<void>();
+    _inFlight = done.future;
     try {
       final prepared = _prepareRun(flatIn);
       await runner.run(prepared.input, prepared.output);
+      // Closed while the frame ran: the outputs may already be freed.
+      if (!_ready) return null;
       return _finishRun(prepared.output);
     } catch (e, st) {
       lastDebug = 'detect error: $e';
       debugPrint('YoloM2 async detect failed: $e\n$st');
       return null;
+    } finally {
+      done.complete();
+      if (identical(_inFlight, done.future)) _inFlight = null;
     }
   }
+
+  /// The frame currently running in the background isolate, if any.
+  Future<void>? _inFlight;
 
   ({Object input, Object output}) _prepareRun(Float32List flatIn) {
     final outElements = _outShape.fold<int>(1, (a, b) => a * b);
@@ -400,19 +523,47 @@ class YoloM2Interpreter {
     return output;
   }
 
+  /// Frees the model. If a frame is still running in the background isolate
+  /// (about 1 s on the test phone), the native interpreter is freed only after
+  /// it finishes. Freeing it mid-run crashed the app (SIGSEGV in
+  /// TfLiteInterpreterInvoke) when Drive closed.
   void close() {
-    final runner = _isolateRunner;
-    _isolateRunner = null;
-    if (runner != null) {
-      unawaited(runner.close());
-    }
-    _interpreter?.close();
-    _interpreter = null;
     _ready = false;
+    final runner = _isolateRunner;
+    final interpreter = _interpreter;
+    final pending = _inFlight;
+    _isolateRunner = null;
+    _interpreter = null;
+    _inFlight = null;
+
+    Future<void> release() async {
+      if (pending != null) {
+        try {
+          await pending.timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+      if (runner != null) await runner.close();
+      interpreter?.close();
+    }
+
+    unawaited(release());
   }
 
   static YoloPreProcessResult preprocessStatic(img.Image rgb, int inputSize, bool isNchw) {
     final roi = _lowerRoi(rgb);
+    // T5 night boost. This path (iPhone / BGRA) brightens R, G and B; the
+    // Android YUV path brightens only the luma channel.
+    final luma = _meanLuma(roi.image);
+    final gamma = NightBoost.gammaFor(luma);
+    final table = NightBoost.tableFor(gamma);
+    if (table != null) {
+      for (final p in roi.image) {
+        p
+          ..r = table[p.r.toInt().clamp(0, 255)]
+          ..g = table[p.g.toInt().clamp(0, 255)]
+          ..b = table[p.b.toInt().clamp(0, 255)];
+      }
+    }
     final letterboxed = _letterbox(roi.image, inputSize);
     final flatIn = _packInput(letterboxed.image, inputSize, isNchw);
 
@@ -424,7 +575,24 @@ class YoloM2Interpreter {
       gain: letterboxed.gain,
       padX: letterboxed.padX,
       padY: letterboxed.padY,
+      meanLuma: luma,
+      gamma: gamma,
     );
+  }
+
+  /// Average brightness (0-255) of [image], sampled on a sparse grid.
+  static double _meanLuma(img.Image image) {
+    const step = NightBoost.sampleStep;
+    var sum = 0.0;
+    var n = 0;
+    for (var y = step ~/ 2; y < image.height; y += step) {
+      for (var x = step ~/ 2; x < image.width; x += step) {
+        final p = image.getPixel(x, y);
+        sum += 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        n++;
+      }
+    }
+    return n == 0 ? 255.0 : sum / n;
   }
 
   static YoloPostProcessResult postprocessStatic(YoloPostProcessData data) {
@@ -439,21 +607,28 @@ class YoloM2Interpreter {
       frameW: data.frameW,
       frameH: data.frameH,
     );
-    final hits = _nms(
-      raw.dets,
+    final vehicles = _vehicleNms(
+      raw.vehicles,
       frameW: data.frameW.toDouble(),
       frameH: data.frameH.toDouble(),
+    );
+    final hits = dropRoadDamageOnVehicles(
+      dropPersonsOnVehicles(
+        _nms(
+          raw.dets,
+          frameW: data.frameW.toDouble(),
+          frameH: data.frameH.toDouble(),
+        ),
+        vehicles,
+      ),
+      vehicles,
     );
     return YoloPostProcessResult(
       hits: hits,
       peakScore: raw.peakScore,
       peakLabel: raw.peakLabel,
       peakFate: raw.peakFate,
-      vehicles: _vehicleNms(
-        raw.vehicles,
-        frameW: data.frameW.toDouble(),
-        frameH: data.frameH.toDouble(),
-      ),
+      vehicles: vehicles,
       hasVehicleClasses: hasVehicleClasses(data.outShape),
     );
   }
@@ -603,12 +778,23 @@ class YoloM2Interpreter {
       // car on the road does not hide the pothole score.
       var bestCls = 0;
       var bestScore = -1.0;
+      var animalSum = 0.0;
       for (var c = 0; c < hazardCount; c++) {
         final s = _probability(at(4 + c, i));
         if (s > bestScore) {
           bestScore = s;
           bestCls = c;
         }
+        final t = _typeForClass(c, classCount);
+        if (t != null && isAnimal(t)) animalSum += s;
+      }
+      // A2 / A3: the model splits its confidence between look-alike animals.
+      final bestType = _typeForClass(bestCls, classCount);
+      var unsureAnimal = false;
+      if (bestType != null && isAnimal(bestType)) {
+        final a = animalScore(bestScore, animalSum);
+        bestScore = a.score;
+        unsureAnimal = a.unsure;
       }
       final isPeak = bestScore > peak;
       if (isPeak) {
@@ -682,6 +868,7 @@ class YoloM2Interpreter {
           y1: y1,
           x2: x2,
           y2: y2,
+          unsureAnimal: unsureAnimal,
         ),
       );
     }
@@ -740,6 +927,8 @@ class YoloM2Interpreter {
         .clamp(0.0, frameH - 1.0);
     if (x2 - x1 < 2 || y2 - y1 < 2) return null;
     return _VehicleDet(
+      // Ids 11-14: two- and three-wheelers, front and rear.
+      open: bestCls < numClasses + 4,
       facing: facing,
       confidence: bestScore,
       x1: x1,
@@ -774,6 +963,7 @@ class YoloM2Interpreter {
     return [
       for (final d in kept)
         VehicleObservation(
+          open: d.open,
           facing: d.facing,
           confidence: d.confidence,
           left: (d.x1 / frameW).clamp(0.0, 1.0),
@@ -855,9 +1045,92 @@ class YoloM2Interpreter {
       }
     } else if (type.isLifeHazard) {
       if (centerY < 0.08) return 'sky band';
+      if (type == HazardType.person && areaFrac > maxPersonArea) {
+        return 'person too big $area';
+      }
+      // Cats only: a close goat read as "dog" filled 0.19 of the frame and
+      // was wrongly dropped (video test), so big dog boxes still alert.
+      if (type == HazardType.cat && areaFrac > maxSmallAnimalArea) {
+        return 'too big for a ${type.name} $area';
+      }
+      if (isAnimal(type) && aspect > maxAnimalAspect) {
+        return 'too wide ${aspect.toStringAsFixed(1)}';
+      }
     }
 
     return null;
+  }
+
+  /// Test access to the box filter.
+  @visibleForTesting
+  static String? falsePositiveReason({
+    required HazardType type,
+    required double x1,
+    required double y1,
+    required double x2,
+    required double y2,
+    required int frameW,
+    required int frameH,
+  }) =>
+      _falsePositiveReason(
+        type: type,
+        x1: x1,
+        y1: y1,
+        x2: x2,
+        y2: y2,
+        frameW: frameW,
+        frameH: frameH,
+      );
+
+  /// Drops "person" boxes that sit on a vehicle box: the model read the car
+  /// as a person (car rear at 0.53 in the phone video). Needs the Pass 6
+  /// vehicle classes; with no vehicles the list is returned unchanged.
+  ///
+  /// Riders: a person box that overlaps a two- or three-wheeler box by
+  /// [riderOverlap] of its own area is the rider or driver, not a pedestrian
+  /// (motorbike riders gave pedestrian alerts in the video test).
+  static List<HazardDetection> dropPersonsOnVehicles(
+    List<HazardDetection> hits,
+    List<VehicleObservation> vehicles,
+  ) {
+    if (vehicles.isEmpty) return hits;
+    bool onVehicle(HazardDetection h) => vehicles.any((v) {
+          if (v.open && _overlapShare(h, v) >= riderOverlap) return true;
+          return v.confidence >= h.confidence - personOnVehicleMargin &&
+              _boxIou(h.left!, h.top!, h.right!, h.bottom!, v.left, v.top,
+                      v.right, v.bottom) >
+                  personOnVehicleIou;
+        });
+    return [
+      for (final h in hits)
+        if (h.type != HazardType.person || h.left == null || !onVehicle(h)) h,
+    ];
+  }
+
+  /// Drops crack / pothole boxes that lie on a vehicle: a rickshaw's side
+  /// panel read as "Crack 47%" in the video test. A pothole in front of or
+  /// under a car only overlaps the car's lower edge, so it is kept.
+  static List<HazardDetection> dropRoadDamageOnVehicles(
+    List<HazardDetection> hits,
+    List<VehicleObservation> vehicles,
+  ) {
+    if (vehicles.isEmpty) return hits;
+    return [
+      for (final h in hits)
+        if ((h.type != HazardType.crack && h.type != HazardType.pothole) ||
+            h.left == null ||
+            !vehicles.any((v) => _overlapShare(h, v) >= damageOnVehicleShare))
+          h,
+    ];
+  }
+
+  /// Share of the person box [h] that lies inside vehicle box [v].
+  static double _overlapShare(HazardDetection h, VehicleObservation v) {
+    final iw = math.min(h.right!, v.right) - math.max(h.left!, v.left);
+    final ih = math.min(h.bottom!, v.bottom) - math.max(h.top!, v.top);
+    if (iw <= 0 || ih <= 0) return 0;
+    final area = (h.right! - h.left!) * (h.bottom! - h.top!);
+    return area <= 0 ? 0 : iw * ih / area;
   }
 
   /// Class scores are probabilities in [0, 1]. Some exports emit logits.
@@ -925,7 +1198,10 @@ class YoloM2Interpreter {
         if (suppressed[j]) continue;
         // Same class only: a person on a bump must not wipe the bump.
         if (ranked[i].type != ranked[j].type) continue;
-        if (_iou(ranked[i], ranked[j]) > iouThreshold) suppressed[j] = true;
+        if (_iou(ranked[i], ranked[j]) > iouThreshold ||
+            _containment(ranked[i], ranked[j]) > containedFraction) {
+          suppressed[j] = true;
+        }
       }
     }
     return [
@@ -933,6 +1209,7 @@ class YoloM2Interpreter {
         HazardDetection(
           type: d.type,
           confidence: d.confidence,
+          unsureAnimal: d.unsureAnimal,
           range: _rangeFromBox(d, frameW, frameH),
           left: (d.x1 / frameW).clamp(0.0, 1.0),
           top: (d.y1 / frameH).clamp(0.0, 1.0),
@@ -957,6 +1234,42 @@ class YoloM2Interpreter {
     if (areaFrac < 0.020 || yNorm < 0.42) return HazardRange.far;
     return HazardRange.mid;
   }
+
+  /// Share of the smaller box that lies inside the other one. A box inside a
+  /// box ("CLOSE CLOSE") has a low IoU but a high containment.
+  static double _containment(_Det a, _Det b) {
+    final x1 = math.max(a.x1, b.x1);
+    final y1 = math.max(a.y1, b.y1);
+    final x2 = math.min(a.x2, b.x2);
+    final y2 = math.min(a.y2, b.y2);
+    final inter = math.max(0, x2 - x1) * math.max(0, y2 - y1);
+    final smaller = math.min(a.area, b.area);
+    return smaller <= 0 ? 0 : inter / smaller;
+  }
+
+  /// Test access to NMS on plain boxes (pixels in a [frameW] x [frameH] frame).
+  @visibleForTesting
+  static List<HazardDetection> debugNms(
+    List<({HazardType type, double conf, double x1, double y1, double x2, double y2})>
+        boxes, {
+    required double frameW,
+    required double frameH,
+  }) =>
+      _nms(
+        [
+          for (final b in boxes)
+            _Det(
+              type: b.type,
+              confidence: b.conf,
+              x1: b.x1,
+              y1: b.y1,
+              x2: b.x2,
+              y2: b.y2,
+            ),
+        ],
+        frameW: frameW,
+        frameH: frameH,
+      );
 
   static double _iou(_Det a, _Det b) {
     final x1 = math.max(a.x1, b.x1);
@@ -996,7 +1309,9 @@ class _Det {
     required this.y1,
     required this.x2,
     required this.y2,
+    this.unsureAnimal = false,
   });
+  final bool unsureAnimal;
   final HazardType type;
   final double confidence;
   final double x1, y1, x2, y2;
@@ -1011,7 +1326,9 @@ class _VehicleDet {
     required this.y1,
     required this.x2,
     required this.y2,
+    this.open = false,
   });
+  final bool open;
   final VehicleFacing facing;
   final double confidence;
   final double x1, y1, x2, y2;

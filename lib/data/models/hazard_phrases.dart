@@ -18,17 +18,24 @@ class HazardPhrases {
     bool roadside = false,
     bool urgent = false,
     bool crowd = false,
+    bool unsureAnimal = false,
   }) {
     final place = _placeEn(range, etaSeconds);
     final many = count > 1;
     if (type.isLifeHazard) {
       if (crowd && type == HazardType.person) return 'Crowd ahead. Slow down.';
-      final noun = _lifeNounEn(type, count);
+      final noun = _lifeNounEn(type, count, generic: unsureAnimal);
       if (roadside) return '$noun by the roadside.';
-      final lead = urgent ? 'Watch out!' : 'Slow down now.';
+      // Far away: just tell them; "slow down now" for a far pedestrian
+      // contradicted itself (phone video test).
+      final lead = urgent
+          ? 'Watch out! '
+          : range == HazardRange.far
+              ? ''
+              : 'Slow down. ';
       return type == HazardType.person
-          ? '$lead $noun $place.'
-          : '$lead $noun on the road $place.';
+          ? '$lead$noun $place.'
+          : '$lead$noun on the road $place.';
     }
     switch (type) {
       case HazardType.speedBump:
@@ -54,6 +61,7 @@ class HazardPhrases {
     bool roadside = false,
     bool urgent = false,
     bool crowd = false,
+    bool unsureAnimal = false,
   }) {
     final place = _placeUr(range, etaSeconds);
     final many = count > 1;
@@ -61,11 +69,15 @@ class HazardPhrases {
       if (crowd && type == HazardType.person) {
         return 'آگے ہجوم ہے۔ رفتار کم کریں۔';
       }
-      final noun = _lifeNounUr(type, count);
+      final noun = _lifeNounUr(type, count, generic: unsureAnimal);
       final verb = many ? 'ہیں' : 'ہے';
       if (roadside) return 'سڑک کے کنارے $noun $verb۔';
-      final lead = urgent ? 'خبردار!' : 'ابھی رفتار کم کریں۔';
-      return '$lead $place $noun $verb۔';
+      final lead = urgent
+          ? 'خبردار! '
+          : range == HazardRange.far
+              ? ''
+              : 'رفتار کم کریں۔ ';
+      return '$lead$place $noun $verb۔';
     }
     switch (type) {
       case HazardType.speedBump:
@@ -86,7 +98,9 @@ class HazardPhrases {
   }
 
   /// "Pedestrian" / "2 pedestrians", "Cow" / "2 cows"…
-  static String _lifeNounEn(HazardType type, int count) {
+  static String _lifeNounEn(HazardType type, int count, {bool generic = false}) {
+    // A3: kind unsure (goat read as horse / dog), so do not guess.
+    if (generic) return count > 1 ? '$count animals' : 'Animal';
     final (one, plural) = switch (type) {
       HazardType.person => ('Pedestrian', 'pedestrians'),
       HazardType.cow => ('Cow', 'cows'),
@@ -100,7 +114,8 @@ class HazardPhrases {
     return count > 1 ? '$count $plural' : one;
   }
 
-  static String _lifeNounUr(HazardType type, int count) {
+  static String _lifeNounUr(HazardType type, int count, {bool generic = false}) {
+    if (generic) return count > 1 ? '$count جانور' : 'جانور';
     final (one, plural) = switch (type) {
       HazardType.person => ('شخص', 'لوگ'),
       HazardType.cow => ('گائے', 'گائیں'),
