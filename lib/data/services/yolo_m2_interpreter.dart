@@ -158,8 +158,20 @@ class YoloM2Interpreter {
   static const animalModelClasses = 20;
   static const genericAnimalClass = 19;
 
+  /// Off: Pass 7's general animal class did not learn (see the parser).
+  static const readGenericAnimal = false;
+
+  /// Pass 8 export: Pass 7 + `rider` (id 20), a person on a two-wheeler.
+  /// Riders are never alerted and hide any `person` box on top of them
+  /// (Pass 6/7 found Karachi motorbikes at 0.21 at best, so the bike-box
+  /// rider check alone could not work).
+  static const riderModelClasses = 21;
+  static const riderClass = 20;
+  static const riderThreshold = 0.35;
+
   /// Head widths we can read: Pass 7, Pass 6, Pass 5, legacy 8-class.
   static const supportedClassCounts = {
+    riderModelClasses,
     animalModelClasses,
     vehicleModelClasses,
     numClasses,
@@ -168,7 +180,9 @@ class YoloM2Interpreter {
 
   /// Pass 6 and Pass 7 carry the M6 vehicle classes 11-18.
   static bool _carriesVehicles(int? classCount) =>
-      classCount == vehicleModelClasses || classCount == animalModelClasses;
+      classCount == vehicleModelClasses ||
+      classCount == animalModelClasses ||
+      classCount == riderModelClasses;
 
   /// Vehicle boxes below this are not sent to M6. The flow estimator has its
   /// own, stricter gate.
@@ -266,7 +280,8 @@ class YoloM2Interpreter {
   /// (M6 still uses [vehicleThreshold]).
   static const riderBikeThreshold = 0.25;
 
-  /// A crack / pothole box this much inside a vehicle box is on the vehicle.
+  /// A crack / pothole / speed-bump box this much inside a vehicle box is on
+  /// the vehicle.
   static const damageOnVehicleShare = 0.60;
 
   static double thresholdFor(HazardType type, {double? areaFrac}) {
@@ -653,7 +668,9 @@ class YoloM2Interpreter {
         ),
         [...vehicles, ...bikes],
       ),
-      vehicles,
+      // Weak rickshaw / bike boxes count too: Karachi rickshaws often
+      // score under 0.40.
+      [...vehicles, ...bikes],
     );
     return YoloPostProcessResult(
       hits: hits,
@@ -777,9 +794,14 @@ class YoloM2Interpreter {
     final withVehicles = _carriesVehicles(classCount);
     // Hazard ids come first in every export; vehicles follow on Pass 6 / 7,
     // and Pass 7 adds the general animal class after the vehicles.
+    // The general animal class (Pass 7) is not read: it scored 0.004 mAP50
+    // and fired "Animal close ahead" on a motorbike rider in the phone test.
+    // Animals come from the named classes; an unsure split still says
+    // "Animal".
     final hazardIds = [
       for (var c = 0; c < (withVehicles ? numClasses : classCount); c++) c,
-      if (classCount == animalModelClasses) genericAnimalClass,
+      if (classCount >= animalModelClasses && readGenericAnimal)
+        genericAnimalClass,
     ];
 
     double at(int c, int a) {
@@ -824,6 +846,24 @@ class YoloM2Interpreter {
           openOnly: true,
         );
         if (b != null) riderBikes.add(b);
+        // Pass 8: a rider box hides the person boxes on it, like a bike.
+        if (classCount == riderModelClasses) {
+          final r = _vehicleAt(
+            i,
+            at,
+            classCount: classCount,
+            inputSize: inputSize,
+            gain: gain,
+            padX: padX,
+            padY: padY,
+            roiOffsetY: roiOffsetY,
+            frameW: frameW,
+            frameH: frameH,
+            minScore: riderThreshold,
+            onlyClass: riderClass,
+          );
+          if (r != null) riderBikes.add(r);
+        }
       }
 
       // Debug peak and hazard alerts look at hazard classes only, so a
@@ -848,6 +888,12 @@ class YoloM2Interpreter {
         bestScore = a.score;
         // The general class never says which animal.
         unsureAnimal = a.unsure || bestCls == genericAnimalClass;
+      }
+      // Pass 8: the same box scores higher as a rider than as a person.
+      if (bestCls == 3 &&
+          classCount == riderModelClasses &&
+          _probability(at(4 + riderClass, i)) >= bestScore) {
+        continue;
       }
       final isPeak = bestScore > peak;
       if (isPeak) {
@@ -951,12 +997,16 @@ class YoloM2Interpreter {
     required int frameH,
     double minScore = vehicleThreshold,
     bool openOnly = false,
+    int? onlyClass,
   }) {
     var bestCls = -1;
     var bestScore = minScore;
     // Ids 11-14 are two- and three-wheelers ("open": the rider is visible).
-    final last = openOnly ? numClasses + 4 : vehicleModelClasses;
-    for (var c = numClasses; c < last; c++) {
+    final first = onlyClass ?? numClasses;
+    final last = onlyClass != null
+        ? onlyClass + 1
+        : (openOnly ? numClasses + 4 : vehicleModelClasses);
+    for (var c = first; c < last; c++) {
       final s = _probability(at(4 + c, anchor));
       if (s >= bestScore) {
         bestScore = s;
@@ -964,7 +1014,10 @@ class YoloM2Interpreter {
       }
     }
     if (bestCls < 0) return null;
-    final facing = facingForClass(bestCls, classCount);
+    // A rider box (Pass 8) has no facing; it is never sent to M6.
+    final facing = onlyClass != null
+        ? VehicleFacing.front
+        : facingForClass(bestCls, classCount);
     if (facing == null) return null;
 
     var cx = at(0, anchor);
@@ -986,7 +1039,7 @@ class YoloM2Interpreter {
     if (x2 - x1 < 2 || y2 - y1 < 2) return null;
     return _VehicleDet(
       // Ids 11-14: two- and three-wheelers, front and rear.
-      open: bestCls < numClasses + 4,
+      open: onlyClass != null || bestCls < numClasses + 4,
       facing: facing,
       confidence: bestScore,
       x1: x1,
@@ -1165,9 +1218,11 @@ class YoloM2Interpreter {
     ];
   }
 
-  /// Drops crack / pothole boxes that lie on a vehicle: a rickshaw's side
-  /// panel read as "Crack 47%" in the video test. A pothole in front of or
-  /// under a car only overlaps the car's lower edge, so it is kept.
+  /// Drops crack / pothole / speed-bump boxes that lie on a vehicle: a
+  /// rickshaw's side panel read as "Crack 47%", and a rickshaw's rear as
+  /// "Speed bump 54%" (test4 video). These sit on the road surface, never
+  /// on a vehicle. A pothole or bump in front of or under a vehicle only
+  /// overlaps its lower edge, so it is kept.
   static List<HazardDetection> dropRoadDamageOnVehicles(
     List<HazardDetection> hits,
     List<VehicleObservation> vehicles,
@@ -1175,7 +1230,9 @@ class YoloM2Interpreter {
     if (vehicles.isEmpty) return hits;
     return [
       for (final h in hits)
-        if ((h.type != HazardType.crack && h.type != HazardType.pothole) ||
+        if ((h.type != HazardType.crack &&
+                h.type != HazardType.pothole &&
+                h.type != HazardType.speedBump) ||
             h.left == null ||
             !vehicles.any((v) => _overlapShare(h, v) >= damageOnVehicleShare))
           h,
@@ -1207,9 +1264,7 @@ class YoloM2Interpreter {
       _typeForClass(id, classCount);
 
   static HazardType? _typeForClass(int id, int classCount) {
-    if (classCount == numClasses ||
-        classCount == vehicleModelClasses ||
-        classCount == animalModelClasses) {
+    if (classCount == numClasses || _carriesVehicles(classCount)) {
       return switch (id) {
         0 => HazardType.pothole,
         1 => HazardType.crack,
@@ -1224,7 +1279,8 @@ class YoloM2Interpreter {
         10 => HazardType.goat,
         // Pass 7 general animal: counted as an animal on the road and worded
         // "Animal" (unsureAnimal), never as a guessed species.
-        genericAnimalClass when classCount == animalModelClasses => HazardType.cow,
+        genericAnimalClass when classCount >= animalModelClasses =>
+          HazardType.cow,
         _ => null,
       };
     }

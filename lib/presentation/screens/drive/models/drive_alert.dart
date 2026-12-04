@@ -76,7 +76,8 @@ class DriveAlert {
       HazardType.cat ||
       HazardType.horse ||
       HazardType.donkey ||
-      HazardType.goat => 90,
+      HazardType.goat ||
+      HazardType.animal => 90,
       HazardType.speedBump => 75,
       HazardType.pothole => 70,
       HazardType.roadSign => 50,

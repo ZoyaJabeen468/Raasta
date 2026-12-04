@@ -221,6 +221,42 @@ void main() {
           hasLength(1));
     });
 
+    test('a speed bump on the back of a rickshaw is dropped', () {
+      // test4 video: "Speed bump 54%" on a rickshaw rear.
+      const bump = HazardDetection(
+        type: HazardType.speedBump,
+        confidence: 0.54,
+        left: 0.02,
+        top: 0.50,
+        right: 0.18,
+        bottom: 0.66,
+      );
+      expect(YoloM2Interpreter.dropRoadDamageOnVehicles([bump], [rickshaw]),
+          isEmpty);
+    });
+
+    test('a speed bump across the road behind a car is kept', () {
+      const car = VehicleObservation(
+        facing: VehicleFacing.rear,
+        confidence: 0.80,
+        left: 0.35,
+        top: 0.40,
+        right: 0.65,
+        bottom: 0.60,
+      );
+      // Wide bar on the road; only its middle touches the car's bumper.
+      const bump = HazardDetection(
+        type: HazardType.speedBump,
+        confidence: 0.60,
+        left: 0.05,
+        top: 0.58,
+        right: 0.95,
+        bottom: 0.66,
+      );
+      expect(YoloM2Interpreter.dropRoadDamageOnVehicles([bump], [car]),
+          hasLength(1));
+    });
+
     test('a person is not touched by the road-damage rule', () {
       const person = HazardDetection(
         type: HazardType.person,

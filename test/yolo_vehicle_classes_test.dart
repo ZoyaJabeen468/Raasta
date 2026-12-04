@@ -132,7 +132,7 @@ void main() {
       expect(r.vehicles, isEmpty);
     });
 
-    test('Pass 7 (20 classes): the general animal is an unsure animal', () {
+    test('Pass 7 (20 classes): the general animal class is not read', () {
       final r = YoloM2Interpreter.postprocessStatic(
         _head(20, const [
           _Anchor(320, 500, 120, 90, 19, 0.70), // general "animal"
@@ -141,9 +141,8 @@ void main() {
       );
       expect(r.hasVehicleClasses, isTrue);
       expect(r.vehicles.single.facing, VehicleFacing.rear);
-      final animal = r.hits.single;
-      expect(animal.unsureAnimal, isTrue);
-      expect(YoloM2Interpreter.isAnimal(animal.type), isTrue);
+      // It fired on a motorbike rider in the phone test.
+      expect(r.hits, isEmpty);
     });
 
     test('Pass 7: a sure cow stays a cow, class 19 is never a vehicle', () {
@@ -186,6 +185,49 @@ void main() {
         ]),
       );
       expect(r.hits.single.type, HazardType.person);
+    });
+
+    test('Pass 8 (21 classes): head is read, rider is never a hazard', () {
+      expect(YoloM2Interpreter.classCountFromOutShape([1, 25, 3549]), 21);
+      expect(YoloM2Interpreter.hasVehicleClasses([1, 25, 3549]), isTrue);
+      expect(YoloM2Interpreter.typeForClass(20, 21), isNull);
+      expect(YoloM2Interpreter.facingForClass(20, 21), isNull);
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(21, const [_Anchor(320, 400, 70, 160, 20, 0.80)]), // rider
+      );
+      expect(r.hits, isEmpty);
+      expect(r.vehicles, isEmpty); // never sent to M6
+    });
+
+    test('Pass 8: a person box on a rider box is dropped', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(21, const [
+          _Anchor(320, 400, 70, 160, 20, 0.75), // rider
+          _Anchor(322, 395, 66, 150, 3, 0.60), // person, same spot
+        ]),
+      );
+      expect(r.hits, isEmpty);
+    });
+
+    test('Pass 8: a pedestrian away from a rider is kept', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(21, const [
+          _Anchor(150, 400, 70, 160, 20, 0.75), // rider, left
+          _Anchor(500, 400, 60, 150, 3, 0.70), // person walking, right
+        ]),
+      );
+      expect(r.hits.single.type, HazardType.person);
+    });
+
+    test('Pass 8: vehicles and hazards still read on 21 classes', () {
+      final r = YoloM2Interpreter.postprocessStatic(
+        _head(21, const [
+          _Anchor(160, 400, 80, 60, 16, 0.80), // four_wheeler_rear
+          _Anchor(320, 520, 120, 50, 0, 0.75), // pothole
+        ]),
+      );
+      expect(r.vehicles.single.facing, VehicleFacing.rear);
+      expect(r.hits.single.type, HazardType.pothole);
     });
 
     test('11-class output still works and has no vehicles', () {
