@@ -2,26 +2,43 @@
 
 AI-powered real-time road hazard awareness for drivers in Pakistan.
 
-Flutter app + on-device YOLOv8 (TFLite) for road damage, pedestrians, and animals, with GPS speed HUD, voice alerts (English/Urdu), and local trip insights.
+RAASTA is a Flutter Android app. The phone's rear camera, GPS and voice alerts (English / Urdu) warn the driver about road damage, pedestrians and animals, traffic signs, speeding and wrong-way driving. All detection runs on the phone (YOLOv8n TFLite), so Drive works without internet. Trips are stored on the phone and backed up to Firestore when online.
 
-## Team
+Final Year Project, COMSATS University Islamabad (2023–2027). Supervisor: Ma'am Nusrat Shaheen.
 
-| Member | Focus |
-|--------|--------|
-| **Zoya** | M2+M5 detection model, M6 wrong-way, M7 insights |
-| **Amna** | M3 traffic signs + OCR, M4 sign-based speed limits |
+## Modules
 
-See [`docs/FYP_WORK_PLAN.md`](docs/FYP_WORK_PLAN.md) for the full split.
+| Module | What it does | Owner | Status |
+|--------|--------------|-------|--------|
+| M1 | Accounts, onboarding, profile, cloud backup and restore (Firestore) | Shared | Done |
+| M2 | Road damage: pothole, crack, speed bump | Zoya | Done |
+| M3 | Traffic signs + English OCR (ML Kit), spoken alerts | Amna | Done |
+| M4 | Speed HUD and overspeed alerts, live limit from speed-limit signs | Amna | Done |
+| M5 | Pedestrians and animals (7 kinds), rider rule | Zoya | Done |
+| M6 | Wrong-way driving: camera sees vehicle fronts/rears + GPS, 60 s confirm | Zoya | Done |
+| M7 | Trip summary, safety score, dashboard and reports | Zoya | Done |
+
+Features are frozen as of 2026-12-04. See [`docs/FYP_WORK_PLAN.md`](docs/FYP_WORK_PLAN.md) for the full split and known limitations.
+
+## Hazard model (M2, M5, M6)
+
+- File: `assets/models/raasta_m2_m5.tflite`, **Pass 8**, YOLOv8n, 416 px input, output `[1, 25, 3549]`.
+- 21 classes: 0 pothole, 1 crack, 2 speed_bump, 3 person, 4–10 cow / buffalo / dog / cat / horse / donkey / goat, 11–14 two/three-wheeler front/rear, 15–16 four-wheeler front/rear, 17–18 heavy vehicle front/rear, 19 animal (general, not used for alerts), 20 rider.
+- Pass 8 cut rider-as-pedestrian false alarms from 94 to 52 on 125 test frames, compared with Pass 7.
+- Wrong-way details: [`docs/M6_WRONG_WAY.md`](docs/M6_WRONG_WAY.md).
 
 ## What's in this repo
 
 | Path | Contents |
 |------|----------|
-| `lib/` | Flutter app (auth, drive, dashboard, reports, settings) |
-| `assets/models/` | On-device TFLite model |
-| `ml/` | Training scripts, Colab notebooks, class map |
-| `docs/` | FYP work plan and dataset notes |
-| `FIREBASE_SETUP.md` | Firebase / Google / Facebook setup |
+| `lib/` | Flutter app (auth, drive, dashboard, reports, settings, cloud backup) |
+| `assets/models/` | On-device TFLite models (hazards and signs) |
+| `test/` | Automated Dart tests |
+| `tool/` | Phone test runner (`rider_bench.dart`) |
+| `ml/` | Training notebooks (Colab / Kaggle), scripts, dataset notes |
+| `docs/` | Work plan, M6 wrong-way design, dataset notes |
+| `firestore.rules` | Cloud backup rules: each user reads and writes only their own data |
+| `FIREBASE_SETUP.md` | Firebase project setup |
 
 ## Run the app
 
@@ -34,31 +51,51 @@ flutter run
 
 Phone: enable **Developer options → USB debugging**, plug in USB, accept the prompt, then `flutter devices` / `flutter run`.
 
+Before a demo or release build, check **Settings → M6 · Wrong-way (demo)**: *Wrong-way demo mode* and *Wrong-way video test* must be **OFF** (they are for indoor testing and never save events).
+
+## Run the tests
+
+```powershell
+flutter test
+```
+
+The tests run on the computer (no phone needed) and cover the trip score, detection rules, rider rule, wrong-way logic, cloud backup and sign reading.
+
 ## ML training
 
-Use **Google Colab (T4 GPU)** — see:
+- Passes 1–5: Google Colab (T4 GPU), e.g. `ml/colab/RAASTA_PASS5_BIG_BALANCED.ipynb`.
+- Passes 6–8: Kaggle, e.g. `ml/colab/RAASTA_PASS8_KAGGLE.ipynb` with notes in `ml/colab/RAASTA_PASS8.md`.
+- More: `ml/README.md`, `ml/DATASETS.md`.
 
-- `ml/README.md`
-- `ml/colab/RAASTA_YOLOv8_M2_M5.ipynb`
-- `ml/colab/RAASTA_FINETUNE_HOME.md`
+Do **not** commit API keys, datasets or training outputs. Weights and datasets live on Google Drive / Kaggle.
 
-Do **not** commit Roboflow API keys or large training datasets. Weights/datasets live on Google Drive.
+## Branches and milestones
+
+| Name | What it is |
+|------|------------|
+| `main` | Demo-ready app |
+| `feature/zoya-final` | Zoya's final work on M2, M5, M6, M7 and cloud backup |
+| `feature/amna-*` | Amna's work on M3 and M4 |
+
+Milestone tags: `m6-wrong-way`, `model-pass6`, `model-pass7`, `model-pass8`.
+
+Commit messages name the module, e.g. `feat(m6): ...`, `fix(m5): ...`.
 
 ## Security notes
 
 - Firebase **client** config lives in `lib/firebase_options.dart` (normal for Flutter). Restrict that API key in Google Cloud (Android package + SHA-1).
-- Never commit: Roboflow keys, Facebook app secrets, `google-services.json`, keystores (`.jks`), or `.env` files.
-- Collaborators: use feature branches + pull requests for larger changes.
+- Cloud backup access is limited by `firestore.rules`; deploy them to the Firebase project.
+- Never commit: API keys, app secrets, `google-services.json`, keystores (`.jks`) or `.env` files.
 
-## Branch workflow (team)
+## Team workflow
 
 ```powershell
 git pull origin main
-git checkout -b yourname/feature-name
+git checkout -b feature/yourname-topic
 # ... make changes ...
 git add -A
-git commit -m "Short description of why"
-git push -u origin yourname/feature-name
+git commit -m "feat(mX): short description"
+git push -u origin feature/yourname-topic
 ```
 
-Then open a **Pull Request** on GitHub into `main`.
+Then open a **Pull Request** on GitHub into `main`; the other member reviews it.
