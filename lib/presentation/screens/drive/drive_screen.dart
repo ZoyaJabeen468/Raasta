@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/trip_record.dart';
 import '../../../data/services/camera_yolo_detector.dart';
+import '../../../data/services/cloud_sync.dart';
+import '../../../data/services/traffic_flow_estimator.dart';
 import '../../providers/drive_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/trips_provider.dart';
@@ -59,6 +61,8 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    // No cloud uploads while driving; the saved trip goes up afterwards.
+    CloudSync.instance.driveActive = true;
     WidgetsBinding.instance.addObserver(this);
     widget.detector.addListener(_onDetectorTick);
     // Vertical mount (most car holders). Full-bleed camera still covers the road.
@@ -87,6 +91,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
       voiceEnabled: settings.voiceAlerts,
       hazardAlerts: settings.hazardAlerts,
       wrongWayDemoMode: settings.wrongWayDemoMode,
+      wrongWayVideoTest: settings.wrongWayVideoTest,
       signDetection: settings.signDetection,
     );
     _drive = drive..addListener(_onDriveChanged);
@@ -137,6 +142,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    CloudSync.instance.driveActive = false;
     WidgetsBinding.instance.removeObserver(this);
     widget.detector.removeListener(_onDetectorTick);
     _alertTimer?.cancel();
@@ -338,6 +344,10 @@ class _DriveCenterChips extends StatelessWidget {
                 seconds: drive.wrongWaySecondsLeft!,
                 demo: drive.wrongWayDemoMode,
               ),
+            ] else if (drive.wrongWayVideoTest &&
+                !drive.wrongWayDemoMode &&
+                !drive.wrongWayActive) ...[
+              _WrongWayFlowChip(reading: drive.trafficFlow),
             ],
             if (kDebugMode &&
                 drive.usingRealtimeModel &&
@@ -358,6 +368,40 @@ class _DriveCenterChips extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Video test only: what the camera flow check sees right now.
+class _WrongWayFlowChip extends StatelessWidget {
+  const _WrongWayFlowChip({required this.reading});
+
+  final TrafficFlowReading reading;
+
+  @override
+  Widget build(BuildContext context) {
+    final verdict = switch (reading.flow) {
+      TrafficFlow.againstUs => 'against you',
+      TrafficFlow.withUs => 'with you',
+      TrafficFlow.unknown => 'not sure yet',
+    };
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xCC12171C),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Text(
+        'Video test · facing you ${reading.againstVehicles} · '
+        'your way ${reading.withVehicles} · $verdict',
+        style: GoogleFonts.dmSans(
+          color: Colors.white,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

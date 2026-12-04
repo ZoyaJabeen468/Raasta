@@ -122,6 +122,7 @@ class DriveProvider extends ChangeNotifier {
   bool _settingsVoicePreferred = true;
   bool _hazardAlerts = true;
   bool _wrongWayDemo = false;
+  bool _wrongWayVideoTest = false;
   bool _signDetection = false;
   bool _pausedBySystem = false;
   DriveStatus? _resumeStatus;
@@ -154,6 +155,10 @@ class DriveProvider extends ChangeNotifier {
   bool get hazardAlertsEnabled => _hazardAlerts;
   DriveAlert? get activeAlert => _activeAlert;
   bool get wrongWayDemoMode => _wrongWayDemo;
+
+  /// M6 video test: simulated speed counts, so a video on a screen can
+  /// trigger the real camera check. Its events are not saved.
+  bool get wrongWayVideoTest => _wrongWayVideoTest;
   bool get signDetectionEnabled => _signDetection;
   /// Seconds until an M6 warning can fire (demo or real), for the HUD chip.
   int? get wrongWaySecondsLeft => _wrongWaySecondsLeft;
@@ -255,9 +260,11 @@ class DriveProvider extends ChangeNotifier {
     required bool voiceEnabled,
     bool hazardAlerts = true,
     bool wrongWayDemoMode = false,
+    bool wrongWayVideoTest = false,
     bool signDetection = false,
   }) async {
     _signDetection = signDetection;
+    _wrongWayVideoTest = wrongWayVideoTest;
     _language = language;
     _settingsVoicePreferred = voiceEnabled;
     _hazardAlerts = hazardAlerts;
@@ -612,7 +619,7 @@ class DriveProvider extends ChangeNotifier {
     final update = _wrongWay.tick(
       now: now,
       speedKph: _speedKph,
-      speedReliable: _usingGps,
+      speedReliable: _usingGps || _wrongWayVideoTest,
       flow: _flowReading.flow,
       headingDegrees: headingDegrees,
       headingAccurate: headingAccurate,
@@ -627,8 +634,9 @@ class DriveProvider extends ChangeNotifier {
     if (update.cleared) _wrongWayActive = false;
 
     if (update.confirmed) {
-      // Demo events are shown and spoken but never saved as real history.
-      if (!_wrongWayDemo) {
+      // Demo / video-test events are shown and spoken but never saved as
+      // real history.
+      if (!_wrongWayDemo && !_wrongWayVideoTest) {
         _events.add(
           HazardEvent(
             type: HazardType.wrongWay,
@@ -784,7 +792,12 @@ class DriveProvider extends ChangeNotifier {
     // Every confirmed hazard counts for the trip log (A8), spoken or not.
     if (logging) {
       _events.add(event);
-      _counts[detection.type] = (_counts[detection.type] ?? 0) + 1;
+      // An unsure animal was announced as "Animal": the summary says so too,
+      // not the species the model leaned to.
+      final key = detection.unsureAnimal && detection.type.emoji != null
+          ? HazardType.animal
+          : detection.type;
+      _counts[key] = (_counts[key] ?? 0) + 1;
       _rememberHazard(detection, now);
     }
 

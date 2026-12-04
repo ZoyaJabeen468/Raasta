@@ -145,6 +145,22 @@ void main() {
     expect(s.confirmedAt, [60, 150]);
   });
 
+  test('video test: simulated speed, no heading, cars facing us confirm',
+      () {
+    // Video test passes speedReliable = true on simulated speed; the phone
+    // has no GPS heading at a desk.
+    final s = Sim()..run(65, heading: null);
+    expect(s.confirmedAt, [60]);
+  });
+
+  test('video test: a normal drive video never confirms', () {
+    final s = Sim()
+      ..run(40, flow: TrafficFlow.withUs, heading: null)
+      ..run(30, flow: TrafficFlow.unknown, heading: null)
+      ..run(40, flow: TrafficFlow.withUs, heading: null);
+    expect(s.confirmedAt, isEmpty);
+  });
+
   test('demo mode confirms after 20 s indoors, parked, no GPS', () {
     final s = Sim(demo: true)..run(25, speed: 0, gps: false, heading: null);
     expect(s.confirmedAt, [20]);

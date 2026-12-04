@@ -1,0 +1,21 @@
+rules_version = '2';
+
+// RAASTA cloud backup: users/{uid}/{trips|meta|hazards}/{id}.
+// Each signed-in user can read and write only their own documents.
+// Text only (trips, driver details, profile, saved hazards); no images.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/{collection}/{docId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid
+          && collection in ['trips', 'meta', 'hazards'];
+      }
+      allow read, delete: if isOwner();
+      // A backup document is a few fields (a trip is under 1 KB).
+      allow create, update: if isOwner() && request.resource.data.size() < 40;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

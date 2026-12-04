@@ -4,6 +4,7 @@ import '../../data/local/local_store.dart';
 import '../../data/models/language_preference.dart';
 import '../../data/models/user_profile.dart';
 import '../../data/services/auth_service.dart';
+import '../../data/services/cloud_sync.dart';
 
 class AuthProvider extends ChangeNotifier {
   AuthProvider({AuthService? authService, LocalStore? store})
@@ -36,6 +37,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
     try {
       _user = await _auth.restoreSession();
+      CloudSync.instance.start(_user?.id);
       _onboardingDone = await _store.isOnboardingDone();
       _language = await _store.language();
     } finally {
@@ -55,6 +57,7 @@ class AuthProvider extends ChangeNotifier {
         email: email,
         password: password,
       );
+      CloudSync.instance.start(_user?.id);
       _onboardingDone = false;
     });
   }
@@ -65,6 +68,7 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     return _run(() async {
       _user = await _auth.signIn(email: email, password: password);
+      CloudSync.instance.start(_user?.id);
       _onboardingDone = await _store.isOnboardingDone();
       _language = await _store.language();
     });
@@ -78,6 +82,7 @@ class AuthProvider extends ChangeNotifier {
   Future<bool> signInWithProvider(SocialProvider provider) async {
     return _run(() async {
       _user = await _auth.signInWithProvider(provider);
+      CloudSync.instance.start(_user?.id);
       _onboardingDone = await _store.isOnboardingDone();
       _language = await _store.language();
       _isNewAccount = !_onboardingDone;
@@ -125,9 +130,13 @@ class AuthProvider extends ChangeNotifier {
 
   Future<bool> deleteAccount(String currentPassword) async {
     final ok = await _run(() async {
-      await _auth.deleteAccount(currentPassword);
+      await _auth.deleteAccount(
+        currentPassword,
+        beforeDelete: CloudSync.instance.wipe,
+      );
     });
     if (ok) {
+      CloudSync.instance.start(null);
       _user = null;
       notifyListeners();
     }
@@ -149,6 +158,10 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final uid = _user?.id;
+    // Last chance to upload what is waiting before the account changes.
+    if (uid != null) await CloudSync.instance.push(uid);
+    CloudSync.instance.start(null);
     await _auth.signOut();
     _user = null;
     _error = null;

@@ -264,6 +264,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: config.wrongWayDemoMode,
                   onChanged: settings.setWrongWayDemoMode,
                 ),
+                SettingsSwitch(
+                  icon: Icons.ondemand_video_rounded,
+                  title: 'Wrong-way video test',
+                  subtitle: config.wrongWayVideoTest
+                      ? 'On: real camera check on simulated speed, not saved'
+                      : 'Off: needs real GPS movement (8 km/h+)',
+                  value: config.wrongWayVideoTest,
+                  onChanged: settings.setWrongWayVideoTest,
+                ),
               ],
             ),
             const SizedBox(height: 22),

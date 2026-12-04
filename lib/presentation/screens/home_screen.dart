@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/constants/routes.dart';
 import '../../core/widgets/ambient_background.dart';
+import '../../data/services/cloud_sync.dart';
 import '../providers/auth_provider.dart';
 import '../providers/driver_profile_provider.dart';
 import '../providers/trips_provider.dart';
@@ -36,12 +37,22 @@ class _HomeScreenState extends State<HomeScreen> {
     await context.read<TripsProvider>().load(userId);
     if (!mounted) return;
     await context.read<DriverProfileProvider>().load(userId);
+    if (userId == null) return;
+    // Cloud backup: bring back trips after a reinstall / new phone, then
+    // upload anything saved while offline. Local data shows first.
+    final added = await CloudSync.instance.syncNow(userId);
+    if (!mounted || added == 0) return;
+    await context.read<TripsProvider>().load(userId);
+    if (!mounted) return;
+    await context.read<DriverProfileProvider>().load(userId);
   }
 
   Future<void> _startDrive() async {
     await Navigator.of(context).pushNamed(AppRoutes.drive);
     if (!mounted) return;
+    final userId = context.read<AuthProvider>().user?.id;
     await context.read<TripsProvider>().refresh();
+    if (userId != null) await CloudSync.instance.push(userId);
   }
 
   @override
