@@ -55,6 +55,9 @@ ml/**/*.onnx
 *.tflite
 !assets/models/.gitkeep
 !assets/models/*.tflite
+# Old sign model backup and raw training outputs (local only; graphs used in the report)
+assets/models/raasta_signs_old.tflite
+ml/pass6_output/
 __pycache__/
 
 # Indoor camera test clips (local only)

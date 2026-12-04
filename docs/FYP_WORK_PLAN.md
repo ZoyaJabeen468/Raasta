@@ -2,7 +2,8 @@
 
 **Project:** Raasta — Real-time road hazard awareness for drivers (Pakistan)  
 **Team:** Zoya (BS Data Science) · Amna (BAI)  
-**App stack:** Flutter + on-device TFLite (YOLOv8) + Firebase Auth + Hive  
+**App stack:** Flutter + on-device TFLite (YOLOv8) + Firebase Auth + Hive + Firestore backup  
+**Last updated:** 2026-12-04 (all modules built; documentation phase starts 2026-12-05)  
 **Collaboration:** GitHub (one repo, PR-based)  
 **Document purpose:** Single source of truth for who does what, how, and when. Update this file when scope changes.
 
@@ -16,17 +17,17 @@ Raasta uses the phone’s rear camera, GPS, and voice alerts to warn drivers abo
 
 ## 2. Modules overview & current status
 
-| Module | Name | Status (as of plan date) | Owner going forward |
-|--------|------|--------------------------|---------------------|
-| M1 | User onboarding & profile | **Done** | Shared credit (Phase-1) |
-| M2 | Road damage detection | **In app** (fine-tuned TFLite) | **Zoya** |
-| M3 | Traffic sign reading | **Not started** | **Amna** |
-| M4 | Speed monitoring & alerts | **Mostly done** (GPS + HUD; limit hard-coded 60) | **Amna** (connect limits from M3) |
-| M5 | Pedestrians & animals | **In app** (same YOLO as M2) | **Zoya** |
-| M6 | Wrong-way driving | **In app** (GPS heading + demo mode) | **Zoya** |
-| M7 | Driver insights dashboard | **Mostly done** | **Zoya** (extend for new hazards) |
+| Module | Name | Status (2026-12-04) | Owner |
+|--------|------|---------------------|-------|
+| M1 | User onboarding & profile | **Done**; plus cloud backup of trips, settings and saved hazards to Firestore (restores after reinstall, phone-tested) | Shared |
+| M2 | Road damage detection | **Done**: Pass 8 model (21 classes, 416 px); false-alarm rules (no pothole/crack/speed bump on a vehicle, small-box check) | **Zoya** |
+| M3 | Traffic sign reading | **Done**: 24-class sign TFLite + English OCR (ML Kit) + spoken alerts; Urdu is voice only (ML Kit has no Urdu reader) | **Amna** |
+| M4 | Speed monitoring & alerts | **Done**: live limit from detected speed-limit signs (60 km/h until a sign is read) | **Amna** |
+| M5 | Pedestrians & animals | **Done**: person + 7 animals + general animal; rider rule (people on bikes/rickshaws are not pedestrians) | **Zoya** |
+| M6 | Wrong-way driving | **Done**: camera sees vehicle fronts/rears + GPS; 60 s confirm; demo mode and video test mode; video test warned on `wrongway1` | **Zoya** |
+| M7 | Driver insights dashboard | **Done**: all hazard types + wrong-way counts, trip summary, weekly dashboard, hazard memory | **Zoya** |
 
-**Already working in the app (do not rebuild):** signup/login, permissions, language (EN/Urdu/bilingual), live camera drive screen, M2 pothole/crack/speed_bump TFLite, GPS speed HUD, overspeed voice + cooldown, trip start/end, local Hive history, weekly dashboard.
+**Remaining work is documentation only:** report chapters, evaluation pack, demo video, slides, viva prep. No new features.
 
 ---
 
@@ -36,8 +37,8 @@ Raasta uses the phone’s rear camera, GPS, and voice alerts to warn drivers abo
 
 | Area | Responsibility |
 |------|----------------|
-| **M2 + M5** | One YOLOv8n model, 11 classes → TFLite → Flutter alerts |
-| **M6** | Wrong-way detection (heuristics + delay + alerts) |
+| **M2 + M5** | One YOLOv8n model, 21 classes (Pass 8) → TFLite → Flutter alerts |
+| **M6** | Wrong-way detection (vehicle direction from the same model + GPS + delay + alerts) |
 | **M7** | Trip/hazard analytics for all new event types |
 | **Evaluation** | Metrics tables, confusion notes, failure cases for report |
 
@@ -76,6 +77,13 @@ Raasta uses the phone’s rear camera, GPS, and voice alerts to warn drivers abo
 | 8 | `horse` | M5 |
 | 9 | `donkey` | M5 |
 | 10 | `goat` | M5 |
+| 11–14 | two/three-wheeler front/rear | M5 rider rule, M6 |
+| 15–16 | four_wheeler front/rear | M6 |
+| 17–18 | heavy vehicle front/rear | M6 |
+| 19 | `animal` (general; not used for alerts) | M5 |
+| 20 | `rider` | M5 rider rule |
+
+Current file: `assets/models/raasta_m2_m5.tflite` = Pass 8, output `[1, 25, 3549]`.
 
 ### Events Amna must emit for M7 (Zoya displays)
 
@@ -95,6 +103,8 @@ When these happen, write into the same trip log structure (extend Hive model tog
 ## 5. How to work — Zoya (detailed)
 
 ### 5.1 M2 + M5 — Train one model
+
+> **Status (2026-12-04): done.** Trained in passes 1–8 (Colab, then Kaggle for Pass 7–8). Pass 8 is in the app; on 125 test frames it cut pedestrian false alarms on riders from 94 to 52 compared with Pass 7. The steps below are kept as the original plan.
 
 **Goal:** Fine-tune `yolov8n.pt` on 11 classes; ship `assets/models/raasta_m2_m5.tflite`.
 
@@ -126,11 +136,14 @@ When these happen, write into the same trip log structure (extend Hive model tog
 
 **Implemented approach:**
 
-1. Lock a **baseline GPS heading** after several moving samples at trip start  
-2. If heading stays ~opposite (≥135°) while moving → start confirm timer  
-3. After **60s** conflict → one alert + **90s** cooldown; short blips ignored  
-4. **Demo mode** (Settings → Wrong-way demo): force conflict so viva works indoors; alert after **~20s**  
-5. Log as `HazardType.wrongWay` into trip Hive history (M7)
+1. The YOLO model labels each vehicle as **front** (facing us) or **rear** (going our way)  
+2. Over 10 s, ≥ 2 facing-us vehicles in our path and ≥ 75% of the evidence → "against us"  
+3. Counts only while GPS speed ≥ 8 km/h; a turn > 45° or a vehicle going our way resets the timer  
+4. After **60 s** conflict → warning + voice, **90 s** cooldown  
+5. **Demo mode** (Settings): warning after ~20 s indoors. **Video test** (Settings): real camera check on simulated speed, for testing with YouTube clips on a laptop screen. Neither saves events  
+6. Real events are logged as `HazardType.wrongWay` into trip history (M7)
+
+Full details: `docs/M6_WRONG_WAY.md`.
 
 **Do not** train a wrong-way neural net for FYP.
 
@@ -250,7 +263,17 @@ feature/amna-m4-speed-limit
 | **9** | Report: data, train, M2/M5/M6/M7 | Report: M3, M4, algorithms | Merge report |
 | **10** | Viva prep | Viva prep | Demo video + slides |
 
-If behind: Amna drops deep Urdu OCR first; Zoya keeps M6 simple (GPS heading conflict + long delay) before fancy vision.
+Weeks 1–8 are complete: all modules are built and run together in one APK.
+
+### 8a. Final stretch (from 2026-12-04)
+
+| Day | Zoya | Amna | Shared |
+|-----|------|------|--------|
+| **Fri 2026-12-04** | Pass 8 in app, false-alarm rules, wrong-way video test; commit and push | — | All features frozen |
+| **Sat 2026-12-05** | Report: M2/M5/M6/M7 chapters, Pass 8 results, limitations | Report: M3/M4 chapters, sign model results | Merge report chapters |
+| **After** | Evaluation pack + failure screenshots | Evaluation pack for signs | Demo video, slides, viva prep |
+
+**Housekeeping before the final build:** Video test and Demo mode OFF; the Drive share link for training data back to Restricted.
 
 ---
 
@@ -258,21 +281,32 @@ If behind: Amna drops deep Urdu OCR first; Zoya keeps M6 simple (GPS heading con
 
 ### Must demo (both present)
 
-- [ ] Login + permissions + language  
-- [ ] Live M2 hazards (pothole / bump)  
-- [ ] M5 at least person (+ one animal if possible)  
-- [ ] Sign read + spoken (Amna)  
-- [ ] Overspeed uses sign limit (Amna)  
-- [ ] Wrong-way delayed alert (Zoya)  
-- [ ] Trip saved + weekly dashboard (Zoya)
+- [x] Login + permissions + language  
+- [x] Live M2 hazards (pothole / bump)  
+- [x] M5 at least person (+ one animal if possible)  
+- [x] Sign read + spoken (Amna)  
+- [x] Overspeed uses sign limit (Amna)  
+- [x] Wrong-way delayed alert (Zoya): demo mode, plus video test on `wrongway1` (warned at 2:38)  
+- [x] Trip saved + weekly dashboard (Zoya)  
+- [x] Cloud backup and restore after reinstall (Firestore)
 
 ### Report must include
 
 - [ ] Module ownership table (this document’s §3)  
-- [ ] Dataset sources + train setup (Zoya)  
+- [ ] Dataset sources + train setup, Pass 1–8 history (Zoya)  
 - [ ] M3 pipeline diagram (Amna)  
 - [ ] M6 algorithm + why 60s delay (Zoya)  
-- [ ] Limitations (honest): night, Urdu OCR, false alarms  
+- [ ] Limitations (honest), see the list below  
+
+### Known limitations (for the report)
+
+- Small false potholes on smooth highways (tiny boxes)  
+- Riders seen from behind are sometimes alerted as pedestrians  
+- Goats are detected weakly  
+- Wrong-way needs about 60 s of evidence; one car seen from behind resets it  
+- Wrong-way is weak on foreign cars at dusk or night (`wrongway2` test: car fronts scored ≤ 0.15, so none counted) and on far-away top-down views  
+- Urdu signs are not read (ML Kit has no Urdu reader); Urdu is voice output only  
+- Night accuracy is lower for all classes  
 
 ---
 
@@ -285,19 +319,19 @@ If behind: Amna drops deep Urdu OCR first; Zoya keeps M6 simple (GPS heading con
 
 ---
 
-## 11. Quick “what do I do tomorrow?”
+## 11. Quick “what do I do tomorrow?” (Sat 2026-12-05)
 
 ### Zoya
 
-1. Create GitHub Project/Issues for M2+M5, M6, M7  
-2. Run/fix `RAASTA_YOLOv8_M2_M5.ipynb` on Colab  
-3. Note best **mAP50** and share with Amna in a short Discord/WhatsApp update  
+1. Write/update report sections for M2, M5, M6, M7 with Pass 8 numbers  
+2. Add the limitations list from §9 and 5–10 failure screenshots  
+3. Share the final APK and model notes with Amna  
 
 ### Amna
 
-1. Create Issues for M3 steps (detect → OCR EN → TTS → Urdu → gate)  
-2. Pick sign dataset + OCR library (ML Kit recommended for speed)  
-3. Branch `feature/amna-m3-signs` and add a stub service that logs “sign candidate” boxes  
+1. Write/update report sections for M3 and M4  
+2. Add the sign model training curves (`docs/fyp-report/evidence/m3_*.png`)  
+3. Merge chapters with Zoya’s into one report  
 
 ---
 
@@ -306,6 +340,7 @@ If behind: Amna drops deep Urdu OCR first; Zoya keeps M6 simple (GPS heading con
 | Version | Date | Notes |
 |---------|------|--------|
 | 1.0 | 2026-08-11 | Initial equal split: Zoya = M2+M5+M6+M7; Amna = M3+M4 link |
+| 2.0 | 2026-12-04 | All modules done; Pass 8 model (21 classes), camera-based M6 with video test, cloud backup; final-stretch plan and limitations added |
 
 **Owners of this plan file:** Zoya & Amna (both may edit via PR).
 
