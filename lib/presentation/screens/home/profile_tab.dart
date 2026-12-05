@@ -411,7 +411,7 @@ class _TierChip extends StatelessWidget {
           Icon(tier.icon, size: 14, color: AppColors.white),
           const SizedBox(width: 4),
           Text(
-            '${tier.label} driver',
+            tier == DriverTier.newDriver ? tier.label : '${tier.label} driver',
             style: GoogleFonts.dmSans(
               fontSize: 12,
               fontWeight: FontWeight.w700,
