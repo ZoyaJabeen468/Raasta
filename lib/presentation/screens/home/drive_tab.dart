@@ -116,12 +116,6 @@ class _DriveTabState extends State<DriveTab> with WidgetsBindingObserver {
                 showDot: hasRecent,
                 onTap: () => ActivitySheet.show(context, activity),
               ),
-              PillBarAction(
-                icon: Icons.settings_outlined,
-                tooltip: 'Settings',
-                onTap: () =>
-                    Navigator.of(context).pushNamed(AppRoutes.settings),
-              ),
             ],
           ),
           const SizedBox(height: 12),

@@ -57,13 +57,105 @@ class StatTile extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.dmSans(
-              fontSize: 12.5,
-              color: p.textSecondary,
-            ),
+            style: GoogleFonts.dmSans(fontSize: 12.5, color: p.textSecondary),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// One item in a [StatGrid].
+class StatItem {
+  const StatItem({
+    required this.icon,
+    required this.value,
+    required this.label,
+    this.accent,
+  });
+
+  final IconData icon;
+  final String value;
+  final String label;
+  final Color? accent;
+}
+
+/// Compact card that shows stats two per row, divided by hairlines.
+/// Used in Reports so totals read as one block instead of many big boxes.
+class StatGrid extends StatelessWidget {
+  const StatGrid({super.key, required this.items});
+
+  final List<StatItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+
+    return AppCard(
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        children: [
+          for (var r = 0; r < items.length; r += 2) ...[
+            if (r > 0) Divider(color: p.border, height: 16),
+            Row(
+              children: [
+                Expanded(child: _StatCell(item: items[r])),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: r + 1 < items.length
+                      ? _StatCell(item: items[r + 1])
+                      : const SizedBox(),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StatCell extends StatelessWidget {
+  const _StatCell({required this.item});
+
+  final StatItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+
+    return Row(
+      children: [
+        Icon(item.icon, size: 16, color: item.accent ?? p.brand),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.dmSans(
+                  fontSize: 10.5,
+                  color: p.textSecondary,
+                ),
+              ),
+              Text(
+                item.value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.sora(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

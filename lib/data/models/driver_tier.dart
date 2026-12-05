@@ -37,7 +37,8 @@ enum DriverTier {
       case DriverTier.newDriver:
         return 'Log your first drive to reach Bronze';
       case DriverTier.bronze:
-        return '${10 - stats.totalTrips} more trips to reach Silver';
+        final left = 10 - stats.totalTrips;
+        return '$left more ${left == 1 ? 'trip' : 'trips'} to reach Silver';
       case DriverTier.silver:
         return 'Reach 25 trips with a 70+ score for Gold';
       case DriverTier.gold:

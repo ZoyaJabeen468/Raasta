@@ -37,48 +37,29 @@ class WeeklyReportTab extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, RaastaNavBar.contentInset),
       children: [
         const SectionLabel('This week'),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.route_outlined,
-                value: '${report.trips}',
-                label: 'Trips',
-                compact: true,
-              ),
+        StatGrid(
+          items: [
+            StatItem(
+              icon: Icons.route_outlined,
+              value: '${report.trips}',
+              label: 'Trips',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.straighten_outlined,
-                value: Format.distance(report.distanceMeters),
-                label: 'Distance',
-                accent: AppColors.safe,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.straighten_outlined,
+              value: Format.distance(report.distanceMeters),
+              label: 'Distance',
+              accent: AppColors.safe,
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.schedule_outlined,
-                value: Format.duration(report.durationSeconds),
-                label: 'Drive time',
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.schedule_outlined,
+              value: Format.duration(report.durationSeconds),
+              label: 'Drive time',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.warning_amber_outlined,
-                value: '${report.hazards}',
-                label: 'Hazards',
-                accent: AppColors.amber,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.warning_amber_outlined,
+              value: '${report.hazards}',
+              label: 'Hazards',
+              accent: AppColors.amber,
             ),
           ],
         ),
@@ -88,6 +69,7 @@ class WeeklyReportTab extends StatelessWidget {
           radius: 14,
           padding: const EdgeInsets.fromLTRB(14, 16, 16, 14),
           child: BarChart(
+            height: 130,
             highlightLast: true,
             data: [
               for (var i = 0; i < report.tripsPerDay.length; i++)
@@ -104,6 +86,7 @@ class WeeklyReportTab extends StatelessWidget {
           radius: 14,
           padding: const EdgeInsets.fromLTRB(14, 16, 16, 14),
           child: BarChart(
+            height: 130,
             color: AppColors.amber,
             data: [
               for (var i = 0; i < report.hazardsPerDay.length; i++)
@@ -118,17 +101,16 @@ class WeeklyReportTab extends StatelessWidget {
         const SectionLabel('Safety score'),
         AppCard(
           radius: 14,
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Center(
-            child: ScoreRing(
-              score: report.safetyScore,
-              hasData: report.trips > 0,
-              size: 112,
-              caption: report.trips > 0
-                  ? 'Averaged across ${report.trips} '
-                        '${report.trips == 1 ? 'trip' : 'trips'} this week'
-                  : 'No trips logged in the last 7 days',
-            ),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: ScoreRing(
+            horizontal: true,
+            score: report.safetyScore,
+            hasData: report.trips > 0,
+            size: 72,
+            caption: report.trips > 0
+                ? 'Averaged across ${report.trips} '
+                      '${report.trips == 1 ? 'trip' : 'trips'} this week'
+                : 'No trips logged in the last 7 days',
           ),
         ),
         const SizedBox(height: 16),

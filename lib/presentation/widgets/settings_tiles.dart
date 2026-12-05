@@ -18,13 +18,13 @@ class _IconTile extends StatelessWidget {
         : tint;
 
     return Container(
-      width: 38,
-      height: 38,
+      width: 30,
+      height: 30,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(9),
       ),
-      child: Icon(icon, size: 19, color: color),
+      child: Icon(icon, size: 16, color: color),
     );
   }
 }
@@ -42,7 +42,7 @@ class SettingsGroup extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: p.border),
       ),
       clipBehavior: Clip.antiAlias,
@@ -52,7 +52,7 @@ class SettingsGroup extends StatelessWidget {
             children[i],
             if (i != children.length - 1)
               Padding(
-                padding: const EdgeInsets.only(left: 66),
+                padding: const EdgeInsets.only(left: 56),
                 child: Divider(color: p.border, height: 1),
               ),
           ],
@@ -85,11 +85,11 @@ class SettingsSwitch extends StatelessWidget {
     return InkWell(
       onTap: () => onChanged(!value),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+        padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
         child: Row(
           children: [
             _IconTile(icon: icon, tint: p.brand),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -97,17 +97,17 @@ class SettingsSwitch extends StatelessWidget {
                   Text(
                     title,
                     style: GoogleFonts.dmSans(
-                      fontSize: 14.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: p.textPrimary,
                     ),
                   ),
                   if (subtitle != null) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       subtitle!,
                       style: GoogleFonts.dmSans(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         color: p.textSecondary,
                       ),
                     ),
@@ -115,7 +115,11 @@ class SettingsSwitch extends StatelessWidget {
                 ],
               ),
             ),
-            Switch(value: value, onChanged: onChanged),
+            Switch(
+              value: value,
+              onChanged: onChanged,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ],
         ),
       ),
@@ -152,11 +156,11 @@ class SettingsRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 16, 12),
+        padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
         child: Row(
           children: [
             _IconTile(icon: icon, tint: color, muted: disabled),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,7 +168,7 @@ class SettingsRow extends StatelessWidget {
                   Text(
                     title,
                     style: GoogleFonts.dmSans(
-                      fontSize: 14.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: tint != null && !disabled
                           ? tint
@@ -174,11 +178,11 @@ class SettingsRow extends StatelessWidget {
                     ),
                   ),
                   if (subtitle != null) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       subtitle!,
                       style: GoogleFonts.dmSans(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         color: p.textSecondary,
                       ),
                     ),

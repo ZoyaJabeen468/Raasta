@@ -43,48 +43,29 @@ class SpeedReportTab extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, RaastaNavBar.contentInset),
       children: [
         const SectionLabel('Speed statistics'),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.speed_outlined,
-                value: '${report.avgSpeedKph.round()} km/h',
-                label: 'Average speed',
-                compact: true,
-              ),
+        StatGrid(
+          items: [
+            StatItem(
+              icon: Icons.speed_outlined,
+              value: '${report.avgSpeedKph.round()} km/h',
+              label: 'Average speed',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.speed_outlined,
-                value: '${report.maxSpeedKph.round()} km/h',
-                label: 'Top speed',
-                accent: AppColors.teal,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.speed_outlined,
+              value: '${report.maxSpeedKph.round()} km/h',
+              label: 'Top speed',
+              accent: AppColors.teal,
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.warning_amber_outlined,
-                value: '${report.overspeedCount}',
-                label: 'Overspeed alerts',
-                accent: overspeedTint,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.warning_amber_outlined,
+              value: '${report.overspeedCount}',
+              label: 'Overspeed alerts',
+              accent: overspeedTint,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.trending_up_outlined,
-                value: report.fastestDay ?? '—',
-                label: 'Fastest day',
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.trending_up_outlined,
+              value: report.fastestDay ?? '—',
+              label: 'Fastest day',
             ),
           ],
         ),
@@ -94,6 +75,7 @@ class SpeedReportTab extends StatelessWidget {
           radius: 14,
           padding: const EdgeInsets.fromLTRB(14, 16, 16, 14),
           child: LineChart(
+            height: 130,
             values: report.dailyAvgSpeed,
             labels: report.dayLabels,
             color: AppColors.teal,
@@ -111,14 +93,6 @@ class SpeedReportTab extends StatelessWidget {
                 label: 'Calmest driving window',
                 value: report.calmestPart?.label ?? '—',
                 tint: AppColors.teal,
-              ),
-              InsightRow(
-                icon: Icons.shield_outlined,
-                label: report.overspeedCount == 0
-                    ? 'No overspeed alerts'
-                    : 'Overspeed alerts recorded',
-                value: '${report.overspeedCount}',
-                tint: overspeedTint,
               ),
               InsightRow(
                 icon: Icons.info_outline_rounded,

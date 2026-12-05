@@ -35,48 +35,29 @@ class MonthlyReportTab extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, RaastaNavBar.contentInset),
       children: [
         SectionLabel(Format.monthYear(DateTime.now())),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.route_outlined,
-                value: '${report.trips}',
-                label: 'Trips',
-                compact: true,
-              ),
+        StatGrid(
+          items: [
+            StatItem(
+              icon: Icons.route_outlined,
+              value: '${report.trips}',
+              label: 'Trips',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.straighten_outlined,
-                value: Format.distance(report.distanceMeters),
-                label: 'Distance',
-                accent: AppColors.safe,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.straighten_outlined,
+              value: Format.distance(report.distanceMeters),
+              label: 'Distance',
+              accent: AppColors.safe,
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.schedule_outlined,
-                value: Format.duration(report.durationSeconds),
-                label: 'Drive time',
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.schedule_outlined,
+              value: Format.duration(report.durationSeconds),
+              label: 'Drive time',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.warning_amber_outlined,
-                value: '${report.hazards}',
-                label: 'Hazards',
-                accent: AppColors.amber,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.warning_amber_outlined,
+              value: '${report.hazards}',
+              label: 'Hazards',
+              accent: AppColors.amber,
             ),
           ],
         ),
@@ -89,6 +70,7 @@ class MonthlyReportTab extends StatelessWidget {
           radius: 14,
           padding: const EdgeInsets.fromLTRB(14, 16, 16, 14),
           child: LineChart(
+            height: 130,
             values: report.tripsPerWeek.map((v) => v.toDouble()).toList(),
             labels: report.weekLabels,
           ),
@@ -97,15 +79,15 @@ class MonthlyReportTab extends StatelessWidget {
         const SectionLabel('Safety score'),
         AppCard(
           radius: 14,
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Center(
-            child: ScoreRing(
-              score: report.safetyScore,
-              hasData: report.trips > 0,
-              size: 112,
-              caption: 'Monthly average across ${report.trips} '
-                  '${report.trips == 1 ? 'trip' : 'trips'}',
-            ),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: ScoreRing(
+            horizontal: true,
+            score: report.safetyScore,
+            hasData: report.trips > 0,
+            size: 72,
+            caption:
+                'Monthly average across ${report.trips} '
+                '${report.trips == 1 ? 'trip' : 'trips'}',
           ),
         ),
       ],
@@ -124,7 +106,7 @@ class _ComparisonCard extends StatelessWidget {
 
     return AppCard(
       radius: 14,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Column(
         children: [
           _DeltaRow(
@@ -137,7 +119,7 @@ class _ComparisonCard extends StatelessWidget {
             positiveIsGood: true,
             palette: p,
           ),
-          Divider(color: p.border, height: 20),
+          Divider(color: p.border, height: 16),
           _DeltaRow(
             label: 'Trips',
             current: '${report.trips}',
@@ -148,7 +130,7 @@ class _ComparisonCard extends StatelessWidget {
             positiveIsGood: true,
             palette: p,
           ),
-          Divider(color: p.border, height: 20),
+          Divider(color: p.border, height: 16),
           _DeltaRow(
             label: 'Distance',
             current: Format.distance(report.distanceMeters),
@@ -207,7 +189,7 @@ class _DeltaRow extends StatelessWidget {
         Text(
           current,
           style: GoogleFonts.sora(
-            fontSize: 15,
+            fontSize: 14,
             fontWeight: FontWeight.w700,
             color: palette.textPrimary,
           ),

@@ -18,7 +18,8 @@ import '../../widgets/app_card.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/settings_tiles.dart';
 
-const _appVersion = 'v0.5.0 · M2+M5+M6';
+/// Matches `version` in pubspec.yaml.
+const _appVersion = 'v1.0.0';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -148,35 +149,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _confirmSignOut() async {
-    final auth = context.read<AuthProvider>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('Your trips stay saved on this device.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.alert),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-    await auth.signOut();
-    if (!mounted) return;
-    Navigator.of(
-      context,
-    ).pushNamedAndRemoveUntil(AppRoutes.welcome, (_) => false);
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
@@ -208,7 +180,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Voice & language'),
             SettingsGroup(
               children: [
@@ -238,7 +210,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Notifications'),
             SettingsGroup(
               children: [
@@ -251,7 +223,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('M6 · Wrong-way (demo)'),
             SettingsGroup(
               children: [
@@ -275,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('M3 · Traffic signs'),
             SettingsGroup(
               children: [
@@ -297,7 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Permissions'),
             SettingsGroup(
               children: [
@@ -309,7 +281,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Account'),
             SettingsGroup(
               children: [
@@ -338,13 +310,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: null,
                   ),
                 SettingsRow(
-                  icon: Icons.logout_rounded,
-                  title: 'Sign out',
-                  tint: AppColors.alert,
-                  showChevron: false,
-                  onTap: _confirmSignOut,
-                ),
-                SettingsRow(
                   icon: Icons.delete_outline_rounded,
                   title: 'Delete account',
                   tint: AppColors.alert,
@@ -353,7 +318,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('About'),
             SettingsGroup(
               children: [
@@ -375,7 +340,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Data'),
             SettingsGroup(
               children: [
@@ -410,7 +375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             if (kDebugMode) ...[
-              const SizedBox(height: 22),
+              const SizedBox(height: 16),
               const SectionLabel('Developer tools'),
               SettingsGroup(
                 children: [
