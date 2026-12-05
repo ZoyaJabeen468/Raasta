@@ -215,7 +215,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             );
                           },
                     child: Text(
-                      'Create an account',
+                      'Sign up',
                       style: GoogleFonts.dmSans(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
