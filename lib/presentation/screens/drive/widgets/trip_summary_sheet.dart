@@ -43,7 +43,8 @@ class TripSummarySheet extends StatelessWidget {
     if (trip.speedWarnings.isNotEmpty) {
       text.writeln(
         'Speed warnings: ${trip.speedWarnings.length} '
-        '(${trip.signLimitWarnings} against a sign limit)',
+        '(${trip.signLimitWarnings} against a sign limit), '
+        '${Format.duration(trip.secondsOverLimit)} over the limit',
       );
     }
     text.writeln('\nKnow the road before you reach it.');
@@ -186,8 +187,10 @@ class TripSummarySheet extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Over the limit ${trip.speedWarnings.length}x · '
-                    'limits: ${_limitsUsed(trip)}',
+                    'Over the limit ${trip.speedWarnings.length}x for '
+                    '${Format.duration(trip.secondsOverLimit)} · worst '
+                    '+${trip.worstOverKph.round()} km/h · limits: '
+                    '${_limitsUsed(trip)}',
                     style: GoogleFonts.dmSans(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,

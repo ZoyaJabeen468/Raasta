@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/speed/speed_limit_tracker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/hazard_type.dart';
 import '../../../data/models/trip_record.dart';
@@ -88,6 +89,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
       voiceEnabled: settings.voiceAlerts,
       hazardAlerts: settings.hazardAlerts,
       wrongWayDemoMode: settings.wrongWayDemoMode,
+      speedConfig: settings.speedConfig,
     );
     _drive = drive..addListener(_onDriveChanged);
     await drive.start();
@@ -256,6 +258,11 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                       hazardCount: drive.hazardCount,
                       usingGps: drive.usingGps,
                       arming: drive.isArming,
+                      limitFromSign: drive.speedLimitSource ==
+                          SpeedLimitSource.sign,
+                      gpsWeak: drive.gpsWeak,
+                      speedDemo: drive.speedDemoMode,
+                      overspeedSeconds: drive.overspeedSeconds,
                     ),
                   ),
                   Expanded(

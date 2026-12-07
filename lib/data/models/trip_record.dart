@@ -6,10 +6,34 @@ class SpeedWarning {
     required this.limitKph,
     required this.speedKph,
     required this.limitFromSign,
-  });
+    this.durationSeconds = 0,
+    double? peakSpeedKph,
+  }) : peakSpeedKph = peakSpeedKph ?? speedKph;
 
   final int limitKph;
+
+  /// Speed when the episode started.
   final double speedKph;
+
+  /// How long the driver stayed over the limit (0 for older trips).
+  final int durationSeconds;
+
+  /// Highest speed during the episode.
+  final double peakSpeedKph;
+
+  /// Highest km/h above the limit.
+  double get peakOverKph => peakSpeedKph - limitKph;
+
+  SpeedWarning finished({
+    required int durationSeconds,
+    required double peakSpeedKph,
+  }) => SpeedWarning(
+    limitKph: limitKph,
+    speedKph: speedKph,
+    limitFromSign: limitFromSign,
+    durationSeconds: durationSeconds,
+    peakSpeedKph: peakSpeedKph,
+  );
 
   /// True when the limit was read from a road sign (M3), false when it was
   /// the default limit.
@@ -19,12 +43,16 @@ class SpeedWarning {
     'limitKph': limitKph,
     'speedKph': speedKph,
     'limitFromSign': limitFromSign,
+    'durationSeconds': durationSeconds,
+    'peakSpeedKph': peakSpeedKph,
   };
 
   static SpeedWarning fromMap(Map<dynamic, dynamic> map) => SpeedWarning(
     limitKph: (map['limitKph'] as num?)?.toInt() ?? 0,
     speedKph: (map['speedKph'] as num?)?.toDouble() ?? 0,
     limitFromSign: map['limitFromSign'] as bool? ?? false,
+    durationSeconds: (map['durationSeconds'] as num?)?.toInt() ?? 0,
+    peakSpeedKph: (map['peakSpeedKph'] as num?)?.toDouble(),
   );
 }
 
@@ -41,6 +69,7 @@ class TripRecord {
     this.signs = const {},
     this.speedLimitsRead = 0,
     this.speedWarnings = const [],
+    this.secondsOverLimit = 0,
   });
 
   final String id;
@@ -65,6 +94,15 @@ class TripRecord {
 
   /// M4: each overspeed event with the limit used and the speed reached.
   final List<SpeedWarning> speedWarnings;
+
+  /// M4: total seconds spent over the limit (0 for older trips).
+  final int secondsOverLimit;
+
+  /// M4: worst overspeed of the trip (km/h above the limit), or 0.
+  double get worstOverKph => speedWarnings.fold(
+    0.0,
+    (worst, w) => w.peakOverKph > worst ? w.peakOverKph : worst,
+  );
 
   int get signCount => signs.values.fold(0, (sum, n) => sum + n);
 
@@ -104,6 +142,7 @@ class TripRecord {
       'signs': signs,
       'speedLimitsRead': speedLimitsRead,
       'speedWarnings': [for (final w in speedWarnings) w.toMap()],
+      'secondsOverLimit': secondsOverLimit,
     };
   }
 
@@ -139,6 +178,7 @@ class TripRecord {
         for (final w in rawWarnings)
           if (w is Map) SpeedWarning.fromMap(w),
       ],
+      secondsOverLimit: (map['secondsOverLimit'] as num?)?.toInt() ?? 0,
     );
   }
 }

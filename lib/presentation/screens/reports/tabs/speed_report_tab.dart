@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/report_data.dart';
 import '../../../widgets/app_card.dart';
 import '../../../widgets/raasta_nav_bar.dart';
@@ -160,6 +161,24 @@ class SpeedReportTab extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Column(
             children: [
+              InsightRow(
+                icon: Icons.timer_outlined,
+                label: 'Time over the limit',
+                value: Format.duration(report.secondsOverLimit),
+                tint: report.secondsOverLimit == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              InsightRow(
+                icon: Icons.trending_up_rounded,
+                label: 'Worst overspeed',
+                value: report.worstOverKph <= 0
+                    ? '-'
+                    : '+${report.worstOverKph.round()} km/h',
+                tint: report.worstOverKph <= 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
               InsightRow(
                 icon: Icons.rule_rounded,
                 label: 'Overspeed against a sign limit',

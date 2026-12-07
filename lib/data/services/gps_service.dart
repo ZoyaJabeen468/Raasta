@@ -45,7 +45,8 @@ class GpsService {
     _sub = Geolocator.getPositionStream(locationSettings: settings).listen(
       (pos) {
         // Geolocator speed is m/s; negative means unavailable.
-        final speedMps = pos.speed.isNaN || pos.speed < 0 ? 0.0 : pos.speed;
+        final speedOk = !pos.speed.isNaN && pos.speed >= 0;
+        final speedMps = speedOk ? pos.speed : 0.0;
         final heading = pos.heading;
         final accuracy = pos.headingAccuracy;
         _controller.add(
@@ -57,6 +58,12 @@ class GpsService {
             headingDegrees: heading.isNaN || heading < 0 ? null : heading,
             headingAccuracyDeg:
                 accuracy.isNaN || accuracy < 0 ? null : accuracy,
+            speedAvailable: speedOk,
+            horizontalAccuracyM:
+                pos.accuracy.isNaN || pos.accuracy <= 0 ? null : pos.accuracy,
+            speedAccuracyMps: pos.speedAccuracy.isNaN || pos.speedAccuracy <= 0
+                ? null
+                : pos.speedAccuracy,
           ),
         );
       },
@@ -86,6 +93,9 @@ class GpsSample {
     required this.at,
     this.headingDegrees,
     this.headingAccuracyDeg,
+    this.speedAvailable = true,
+    this.horizontalAccuracyM,
+    this.speedAccuracyMps,
   });
 
   final double speedKph;
@@ -98,4 +108,13 @@ class GpsSample {
 
   /// Reported heading accuracy in degrees, or null if unknown.
   final double? headingAccuracyDeg;
+
+  /// False when the phone gave no speed ([speedKph] is then 0).
+  final bool speedAvailable;
+
+  /// Position uncertainty in metres, or null if unknown (M4 speed filter).
+  final double? horizontalAccuracyM;
+
+  /// Speed uncertainty in m/s, or null if unknown (M4 speed filter).
+  final double? speedAccuracyMps;
 }

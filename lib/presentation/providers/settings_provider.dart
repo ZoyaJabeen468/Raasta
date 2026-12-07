@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/speed/speed_config.dart';
 import '../../data/local/local_store.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/language_preference.dart';
@@ -35,6 +36,21 @@ class SettingsProvider extends ChangeNotifier {
 
   Future<void> setWrongWayDemoMode(bool value) =>
       _update(_settings.copyWith(wrongWayDemoMode: value));
+
+  Future<void> setSpeedAlerts(bool value) =>
+      _update(_settings.copyWith(speedAlerts: value));
+
+  Future<void> setRoadType(RoadType value) =>
+      _update(_settings.copyWith(roadType: value));
+
+  Future<void> setCustomSpeedLimit(int kph) =>
+      _update(_settings.copyWith(customSpeedLimitKph: kph));
+
+  Future<void> setSpeedTolerance(int kph) =>
+      _update(_settings.copyWith(speedToleranceKph: kph));
+
+  Future<void> setSpeedDemoMode(bool value) =>
+      _update(_settings.copyWith(speedDemoMode: value));
 
   Future<void> setLanguage(LanguagePreference value) =>
       _update(_settings.copyWith(language: value));

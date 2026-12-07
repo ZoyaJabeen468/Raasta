@@ -7,18 +7,21 @@ enum SpeedBand {
   /// Comfortably under the limit.
   safe,
 
-  /// Within ~10% of the limit — yellow caution.
+  /// Close to the limit (from `cautionRatio` of it) — yellow caution.
   caution,
 
   /// Over the posted / default limit — red.
   over;
 
+  /// [cautionRatio]: share of the limit where the HUD turns yellow
+  /// (M4 `SpeedConfig.cautionRatio`).
   static SpeedBand from({
     required double speedKph,
     required double limitKph,
+    double cautionRatio = 0.9,
   }) {
     if (speedKph > limitKph) return SpeedBand.over;
-    if (speedKph >= limitKph * 0.9) return SpeedBand.caution;
+    if (speedKph >= limitKph * cautionRatio) return SpeedBand.caution;
     return SpeedBand.safe;
   }
 

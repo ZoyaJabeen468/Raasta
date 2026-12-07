@@ -1,6 +1,7 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/speed/speed_config.dart';
 import '../models/app_settings.dart';
 import '../models/driver_details.dart';
 import '../models/language_preference.dart';
@@ -23,6 +24,11 @@ class LocalStore {
   static const _voiceAlertsKey = 'voice_alerts';
   static const _hazardAlertsKey = 'hazard_alerts';
   static const _wrongWayDemoKey = 'wrong_way_demo';
+  static const _speedAlertsKey = 'speed_alerts';
+  static const _roadTypeKey = 'speed_road_type';
+  static const _customLimitKey = 'speed_custom_limit_kph';
+  static const _toleranceKey = 'speed_tolerance_kph';
+  static const _speedDemoKey = 'speed_demo';
 
   bool _ready = false;
 
@@ -153,6 +159,15 @@ class LocalStore {
       hazardAlerts: prefs.getBool(_hazardAlertsKey) ?? true,
       language: LanguagePreference.fromStorage(prefs.getString(_languageKey)),
       wrongWayDemoMode: prefs.getBool(_wrongWayDemoKey) ?? false,
+      speedAlerts:
+          prefs.getBool(_speedAlertsKey) ?? AppSettings.defaults.speedAlerts,
+      roadType: RoadType.fromName(prefs.getString(_roadTypeKey)),
+      customSpeedLimitKph: prefs.getInt(_customLimitKey) ??
+          AppSettings.defaults.customSpeedLimitKph,
+      speedToleranceKph: prefs.getInt(_toleranceKey) ??
+          AppSettings.defaults.speedToleranceKph,
+      speedDemoMode:
+          prefs.getBool(_speedDemoKey) ?? AppSettings.defaults.speedDemoMode,
     );
   }
 
@@ -163,5 +178,10 @@ class LocalStore {
     await prefs.setBool(_hazardAlertsKey, settings.hazardAlerts);
     await prefs.setString(_languageKey, settings.language.name);
     await prefs.setBool(_wrongWayDemoKey, settings.wrongWayDemoMode);
+    await prefs.setBool(_speedAlertsKey, settings.speedAlerts);
+    await prefs.setString(_roadTypeKey, settings.roadType.name);
+    await prefs.setInt(_customLimitKey, settings.customSpeedLimitKph);
+    await prefs.setInt(_toleranceKey, settings.speedToleranceKph);
+    await prefs.setBool(_speedDemoKey, settings.speedDemoMode);
   }
 }

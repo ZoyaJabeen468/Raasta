@@ -131,6 +131,8 @@ class SpeedReport {
     this.speedLimitsRead = 0,
     this.signLimitWarnings = 0,
     this.topSigns = const [],
+    this.secondsOverLimit = 0,
+    this.worstOverKph = 0,
   });
 
   final double avgSpeedKph;
@@ -152,6 +154,12 @@ class SpeedReport {
 
   /// Most frequent signs, most first (at most 5).
   final List<MapEntry<String, int>> topSigns;
+
+  /// M4: total seconds spent over the limit across all trips.
+  final int secondsOverLimit;
+
+  /// M4: worst overspeed across all trips (km/h above the limit).
+  final double worstOverKph;
 
   bool get isEmpty => avgSpeedKph <= 0 && maxSpeedKph <= 0;
 }
@@ -233,6 +241,8 @@ class ReportBundle {
     var signsRead = 0;
     var speedLimitsRead = 0;
     var signLimitWarnings = 0;
+    var secondsOverLimit = 0;
+    var worstOverKph = 0.0;
     final signTotals = <String, int>{};
 
     for (final trip in trips) {
@@ -263,6 +273,8 @@ class ReportBundle {
       signsRead += trip.signCount;
       speedLimitsRead += trip.speedLimitsRead;
       signLimitWarnings += trip.signLimitWarnings;
+      secondsOverLimit += trip.secondsOverLimit;
+      if (trip.worstOverKph > worstOverKph) worstOverKph = trip.worstOverKph;
       for (final entry in trip.signs.entries) {
         if (entry.value <= 0) continue;
         signTotals[entry.key] = (signTotals[entry.key] ?? 0) + entry.value;
@@ -420,6 +432,8 @@ class ReportBundle {
         speedLimitsRead: speedLimitsRead,
         signLimitWarnings: signLimitWarnings,
         topSigns: rankedSigns.take(5).toList(),
+        secondsOverLimit: secondsOverLimit,
+        worstOverKph: worstOverKph,
       ),
     );
   }
