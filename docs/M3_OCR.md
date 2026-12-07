@@ -1,6 +1,6 @@
-# M3: English text on road signs (OCR)
+# M3: English and Urdu text on road signs (OCR)
 
-The app reads English text on road signs, matches it against a dictionary of road-sign phrases, and speaks it in English, Urdu or both.
+The app reads **English** text on road signs with Google ML Kit and **Urdu** text with Tesseract. It matches both against a dictionary of road-sign phrases and speaks the result in English, Urdu or both.
 
 ## Pipeline
 
@@ -41,13 +41,13 @@ The SRS lists Tesseract for English. The app uses Google ML Kit text recognition
 - **Built for photos:** it's designed for street photos and finds text regions by itself. Tesseract is designed for scanned documents and needs separate text detection and preprocessing.
 - **Smaller:** it needs no extra 20–30 MB language data files.
 
-**Suggested CON-4 wording:** "The application shall use an on-device OCR engine (Google ML Kit Text Recognition) for English sign text. Urdu text recognition is a stretch goal (PaddleOCR or a fixed-phrase fallback)."
+**Suggested CON-4 wording:** "The application shall use on-device OCR: Google ML Kit Text Recognition for English sign text, and Tesseract (Urdu model) for Urdu sign text."
 
 ## Limitations
 
 1. **Distance:** the camera runs at medium resolution (480p), so small text is only read within about 15–25 m. Raising it to 720p would help OCR, but it would also slow down the M2 hazard detector.
 2. **Phrases outside the dictionary** are not spoken. This is deliberate, because raw OCR text is too noisy to read aloud. Add new phrases in `signPhrases`.
-3. **No Urdu OCR:** ML Kit has no Urdu (Arabic-script) recognizer. Urdu is voice output only.
+3. **Urdu OCR is weaker than English:** Tesseract is designed for printed documents, so Urdu boards are read best when they are close (about 10–15 m) and clear. See the Urdu section below.
 4. **Text has to be in view in 2 scans** (about 4–8 s) before it is spoken, so a board passed at high speed may be missed. Text inside a detector-confirmed sign is spoken at once.
 
 ## Trip log (link to M7)
@@ -67,3 +67,30 @@ Where the data is shown:
 - **Trip summary:** a "Road signs read" chip list, the limits in force at each overspeed, and both in the shared summary.
 - **Reports → Speed:** signs read, limits read from signs, overspeed against a sign limit, and the 5 most-read signs.
 - **Dashboard activity feed:** "N road signs read" with the top signs.
+
+
+## Urdu OCR (Tesseract)
+
+ML Kit has no Urdu (Arabic-script) recognizer, so Urdu text is read on the device by **Tesseract**:
+
+- **Package:** `tesseract_ocr` 0.6.0, which uses Tesseract4Android.
+- **Model:** Google's `urd.traineddata` from tessdata_fast, 1.4 MB, Apache-2.0, stored at `assets/tessdata/`.
+
+| Step | File | What it does |
+|------|------|--------------|
+| OCR | `lib/data/services/urdu_ocr_service.dart` | Tesseract `urd` in page-segmentation mode 11 (sparse text, which suits signboards). Small crops are scaled up so the letters are about 30 px tall |
+| When it runs | `sign_detector.dart` | (1) On a detector-confirmed sign crop when English OCR found no phrase. (2) On every 3rd scene scan, i.e. every 12 s, because Tesseract is slower than ML Kit. Both share the one-job OCR lock |
+| Phrases | `lib/core/utils/urdu_sign_phrases.dart` | Urdu wordings as they appear on Pakistani boards (رکیے، آہستہ چلیں، اسکول، ہارن بجانا منع ہے، یک طرفہ، داخلہ ممنوع، سپیڈ بریکر، گول چکر، ریلوے پھاٹک…). They are keyed to the same phrase ids as English, so they share the voice lines, and a bilingual board's two readings confirm each other |
+| Speed limits | `parseUrduSpeedLimit` | "حد رفتار ۶۰". A speed word must be present, so distance boards are ignored |
+| Lines | `urduCandidateLines` | Each line, plus neighbouring line pairs, because a phrase is often split over two lines ("ہارن بجانا" / "منع ہے") |
+| Test screen | `sign_test_screen.dart` | Lists Urdu lines in a gallery photo, marked "Urdu · …" |
+
+**Handling Urdu OCR mistakes:**
+- **Normalisation:** diacritics, tatweel, spaces and punctuation are removed. Look-alike letters are merged (ي/ی، ك/ک، ه/ہ/ھ، ے/ی، ں/ن، آ/ا), and Urdu or Arabic digits become 0–9. This means joined or split words still match.
+- **Fuzzy matching:** a pattern can match anywhere inside a line. Patterns of 4 letters or fewer must be exact, 5–8 letters may have 1 wrong letter, and longer patterns 2. Each corrected letter counts against a match, so exact wordings win.
+- **Coverage ≥ 40%:** the phrase must make up at least 40% of its line, so shop boards like "… اسکول سسٹم اور اکیڈمی" are ignored on scene scans.
+
+**Limitations:**
+- Tesseract reads printed documents better than street photos, so expect good results on close, clear boards and on detector crops, and weaker results at a distance or at night.
+- Each Urdu scan takes about 0.5–2 s on a mid-range phone, which is why it only runs every 12 s.
+- `tessdata_best/urd.traineddata` (8 MB) is more accurate but slower. To try it, replace the file in `assets/tessdata/`.

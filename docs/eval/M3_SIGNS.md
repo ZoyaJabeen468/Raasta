@@ -108,5 +108,5 @@ The v3 numbers come from 7.7× more validation images than v2, so they are much 
 2. **Small test sets for some classes.** do_not_enter (10) and do_not_stop (6) have very few test boxes, and 9 classes have no test images, so validation scores are reported for those.
 3. **Give way** has only 5 validation images, so its 0.82 is a rough estimate.
 4. **Lights at a distance:** red light recall is 0.74 on validation, because small, far-away lights get missed.
-5. **No Urdu OCR:** ML Kit has no Urdu (Arabic-script) recognizer. Urdu is voice output only, using fixed phrases.
+5. **Urdu OCR uses Tesseract:** ML Kit has no Urdu recognizer, so Tesseract (`urd` model) reads Urdu boards. It is less accurate than ML Kit on street photos; see `docs/M3_OCR.md`.
 6. **Classes with no app equivalent were dropped:** no overtaking, roundabout and no horns are not detected.

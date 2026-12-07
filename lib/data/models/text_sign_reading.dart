@@ -15,13 +15,18 @@ class TextSignReading {
     required this.at,
     this.phrase,
     this.speedLimit,
+    this.urdu = false,
   });
 
-  /// Cleaned OCR text the phrase was found in (uppercase).
+  /// OCR text the phrase was found in (cleaned uppercase English, or the
+  /// Urdu line as read).
   final String text;
   final DateTime at;
   final SignPhrase? phrase;
   final int? speedLimit;
+
+  /// True when the text was read in Urdu (Tesseract), false for English.
+  final bool urdu;
 
   String get title {
     final limit = speedLimit;

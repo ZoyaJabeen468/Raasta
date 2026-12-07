@@ -8,9 +8,11 @@ import 'package:image/image.dart' as img;
 
 import '../../core/utils/sign_phrases.dart';
 import '../../core/utils/sign_text_parser.dart';
+import '../../core/utils/urdu_sign_phrases.dart';
 import '../models/text_sign_reading.dart';
 import '../models/traffic_sign.dart';
 import 'ocr_service.dart';
+import 'urdu_ocr_service.dart';
 import 'sign_confirmer.dart';
 import 'sign_interpreter.dart';
 
@@ -69,12 +71,18 @@ img.Image? cropSignFromImage(img.Image upright, SignDetection d) {
 /// matched against [signPhrases] and confirmed by [TextSignConfirmer]
 /// before it goes out on [textSigns].
 class SignDetector {
-  SignDetector({SignInterpreter? interpreter, OcrService? ocr})
+  SignDetector({
+    SignInterpreter? interpreter,
+    OcrService? ocr,
+    UrduOcrService? urdu,
+  })
     : _model = interpreter ?? SignInterpreter(),
-      _ocr = ocr ?? OcrService();
+      _ocr = ocr ?? OcrService(),
+      _urdu = urdu ?? UrduOcrService();
 
   final SignInterpreter _model;
   final OcrService _ocr;
+  final UrduOcrService _urdu;
   final _controller = StreamController<SignDetection>.broadcast();
   final _readings = StreamController<SignDetection>.broadcast();
   final _textSigns = StreamController<TextSignReading>.broadcast();
@@ -106,6 +114,17 @@ class SignDetector {
 
   /// Turns the whole-frame text scan on or off (sign crops are always read).
   bool sceneTextEnabled = true;
+
+  /// Turns Urdu OCR (Tesseract) on sign crops and scene scans on or off.
+  bool urduTextEnabled = true;
+
+  /// Urdu runs on every Nth scene scan (Tesseract is slower than ML Kit):
+  /// 3 × [sceneScanGap] = every 12 s.
+  static const urduSceneEvery = 3;
+
+  /// An Urdu phrase must be at least this share of its text line.
+  static const urduMinCoverage = 0.4;
+  int _sceneCount = 0;
   bool _sceneBusy = false;
   DateTime? _lastSceneAt;
 
@@ -142,6 +161,7 @@ class SignDetector {
     _textConfirmer.reset();
     _lastInferAt = null;
     _lastSceneAt = null;
+    _sceneCount = 0;
   }
 
   void dispose() {
@@ -260,11 +280,27 @@ class SignDetector {
         final limit = result.speedLimit;
         if (limit == null) return;
         _readings.add(pick.withOcr(text: result.text, speedLimit: limit));
-      } else if (result.text.isNotEmpty) {
-        _readings.add(pick.withOcr(text: result.text));
-        // The detector already confirmed a sign here, so a known phrase
-        // in its crop (e.g. "SLOW" in a warning triangle) counts at once.
-        _emitText([result.text], fromCrop: true);
+      } else {
+        if (result.text.isNotEmpty) {
+          _readings.add(pick.withOcr(text: result.text));
+          // The detector already confirmed a sign here, so a known phrase
+          // in its crop (e.g. "SLOW" in a warning triangle) counts at once.
+          _emitText([result.text], fromCrop: true);
+        }
+        // No English phrase on it: try Urdu (e.g. "آہستہ چلیں"). Lights
+        // never carry text.
+        final englishPhrase = result.text.isNotEmpty &&
+            matchSignPhrase(result.text, minCoverage: 0) != null;
+        if (urduTextEnabled &&
+            UrduOcrService.isSupported &&
+            !englishPhrase &&
+            !pick.sign.isTrafficLight &&
+            _running) {
+          final urdu = await _urdu.readUrdu(crop);
+          if (urdu != null && urdu.isNotEmpty && _running) {
+            _emitUrdu(urdu, fromCrop: true);
+          }
+        }
       }
     } catch (e) {
       debugPrint('RAASTA OCR: sign=$label failed: $e');
@@ -312,6 +348,16 @@ class SignDetector {
         final blocks = await _ocr.readScene(crop);
         if (blocks == null || !_running) return;
         _emitText([for (final b in blocks) b.text], fromCrop: false);
+
+        _sceneCount++;
+        if (urduTextEnabled &&
+            UrduOcrService.isSupported &&
+            _sceneCount % SignDetector.urduSceneEvery == 0) {
+          final urdu = await _urdu.readUrdu(crop);
+          if (urdu != null && urdu.isNotEmpty && _running) {
+            _emitUrdu(urdu, fromCrop: false);
+          }
+        }
       } finally {
         _ocrGate.end();
       }
@@ -328,6 +374,8 @@ class SignDetector {
     if (_textSigns.isClosed) return;
     final now = DateTime.now();
     final weight = fromCrop ? _textConfirmer.requiredHits : 1;
+    // One hit per phrase per scan, even if several blocks repeat it.
+    final seen = <String>{};
     for (final raw in texts) {
       final text = cleanSignText(raw);
       if (text.isEmpty) continue;
@@ -336,6 +384,7 @@ class SignDetector {
       // only text boards that name the speed ("SPEED LIMIT 60").
       final limit = parseBoardSpeedLimit(text);
       if (limit != null) {
+        if (!seen.add('limit_$limit')) continue;
         if (_textConfirmer.add('limit_$limit', now, weight: weight)) {
           debugPrint("RAASTA text sign: limit=$limit text='$text'");
           _textSigns.add(
@@ -349,7 +398,7 @@ class SignDetector {
         text,
         minCoverage: fromCrop ? 0.0 : SignDetector.sceneMinCoverage,
       );
-      if (match == null) continue;
+      if (match == null || !seen.add(match.phrase.id)) continue;
       if (_textConfirmer.add(match.phrase.id, now, weight: weight)) {
         debugPrint(
           "RAASTA text sign: ${match.phrase.id} text='$text' "
@@ -357,6 +406,55 @@ class SignDetector {
         );
         _textSigns.add(
           TextSignReading(text: text, at: now, phrase: match.phrase),
+        );
+      }
+    }
+  }
+
+  /// Urdu counterpart of [_emitText]: matches Tesseract output line by line
+  /// (and neighbouring line pairs) against Urdu phrases and limits.
+  /// Phrase ids are shared with English, so both languages on one board
+  /// confirm each other.
+  void _emitUrdu(String text, {required bool fromCrop}) {
+    if (_textSigns.isClosed) return;
+    final now = DateTime.now();
+    final weight = fromCrop ? _textConfirmer.requiredHits : 1;
+    final seen = <String>{};
+    for (final line in urduCandidateLines(text)) {
+      final limit = parseUrduSpeedLimit(line);
+      if (limit != null) {
+        if (!seen.add('limit_$limit')) continue;
+        if (_textConfirmer.add('limit_$limit', now, weight: weight)) {
+          debugPrint("RAASTA urdu sign: limit=$limit text='$line'");
+          _textSigns.add(
+            TextSignReading(
+              text: line,
+              at: now,
+              speedLimit: limit,
+              urdu: true,
+            ),
+          );
+        }
+        continue;
+      }
+
+      final match = matchUrduSignPhrase(
+        line,
+        minCoverage: fromCrop ? 0.0 : SignDetector.urduMinCoverage,
+      );
+      if (match == null || !seen.add(match.phrase.id)) continue;
+      if (_textConfirmer.add(match.phrase.id, now, weight: weight)) {
+        debugPrint(
+          "RAASTA urdu sign: ${match.phrase.id} text='$line' "
+          'edits=${match.edits}',
+        );
+        _textSigns.add(
+          TextSignReading(
+            text: line,
+            at: now,
+            phrase: match.phrase,
+            urdu: true,
+          ),
         );
       }
     }

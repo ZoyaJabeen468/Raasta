@@ -11,6 +11,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/utils/sign_phrases.dart';
 import '../../../core/utils/sign_text_parser.dart';
+import '../../../core/utils/urdu_sign_phrases.dart';
+import '../../../data/services/urdu_ocr_service.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
 import '../../../data/models/traffic_sign.dart';
 import '../../../data/services/ocr_service.dart';
@@ -47,6 +49,7 @@ class _TextResult {
     this.phrase,
     this.speedLimit,
     this.edits = 0,
+    this.urdu = false,
   });
 
   final String text;
@@ -55,6 +58,9 @@ class _TextResult {
 
   /// Letters the matcher corrected (0 = exact).
   final int edits;
+
+  /// Read by the Urdu OCR (Tesseract) rather than English (ML Kit).
+  final bool urdu;
 
   bool get isSign => phrase != null || speedLimit != null;
 }
@@ -65,6 +71,7 @@ class _SignTestScreenState extends State<SignTestScreen> {
 
   final _model = SignInterpreter(stillImage: true);
   final _ocr = OcrService();
+  final _urdu = UrduOcrService();
   final _tts = TtsService();
 
   bool _busy = false;
@@ -193,9 +200,37 @@ class _SignTestScreenState extends State<SignTestScreen> {
           ),
         );
       }
-      // Road-sign text first.
-      texts.sort((a, b) => (b.isSign ? 1 : 0).compareTo(a.isSign ? 1 : 0));
     }
+    // Urdu text: Tesseract on the whole photo, line by line, as the Drive
+    // screen does every 12 s.
+    if (UrduOcrService.isSupported) {
+      final urdu = await _urdu.readUrdu(rgb);
+      if (urdu != null && urdu.isNotEmpty) {
+        for (final line in urduCandidateLines(urdu)) {
+          final limit = parseUrduSpeedLimit(line);
+          final match = limit == null
+              ? matchUrduSignPhrase(
+                  line,
+                  minCoverage: SignDetector.urduMinCoverage,
+                )
+              : null;
+          // Line pairs are only worth listing when they match something.
+          final isPair = !urdu.contains(line);
+          if (isPair && limit == null && match == null) continue;
+          texts.add(
+            _TextResult(
+              text: line,
+              phrase: match?.phrase,
+              speedLimit: limit,
+              edits: match?.edits ?? 0,
+              urdu: true,
+            ),
+          );
+        }
+      }
+    }
+    // Road-sign text first.
+    texts.sort((a, b) => (b.isSign ? 1 : 0).compareTo(a.isSign ? 1 : 0));
     if (mounted) {
       setState(() {
         _results = results;
@@ -458,6 +493,7 @@ class _TextResultCard extends StatelessWidget {
     } else {
       meaning = 'Not a road-sign phrase (ignored)';
     }
+    final label = result.urdu ? 'Urdu · $meaning' : meaning;
 
     return AppCard(
       child: Row(
@@ -482,7 +518,7 @@ class _TextResultCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  meaning,
+                  label,
                   style: GoogleFonts.dmSans(
                     color: result.isSign ? AppColors.amber : p.textSecondary,
                     fontSize: 12.5,
