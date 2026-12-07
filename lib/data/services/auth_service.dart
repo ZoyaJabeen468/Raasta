@@ -121,6 +121,16 @@ class AuthService {
       throw AuthException(_mapSocialError(e, social));
     } catch (e) {
       debugPrint('Social sign-in error ($social): $e');
+      // ApiException 10 = DEVELOPER_ERROR: this build's signing SHA-1 isn't
+      // registered for the Android app in Firebase.
+      if (social == SocialProvider.google &&
+          e.toString().contains('ApiException: 10')) {
+        throw AuthException(
+          'Google sign-in is not set up for this build yet. Add this '
+          "device build's SHA-1 fingerprint to the Android app in Firebase "
+          'Console (Project settings). See FIREBASE_SETUP.md.',
+        );
+      }
       throw AuthException(
         'Could not sign in with ${social.label}. ${e.toString()}',
       );
