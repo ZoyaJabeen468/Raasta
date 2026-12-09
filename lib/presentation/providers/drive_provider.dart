@@ -5,6 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/speed/overspeed_monitor.dart';
+import '../../core/speed/speed_config.dart';
+import '../../core/speed/speed_filter.dart';
+import '../../core/speed/speed_limit_tracker.dart';
 import '../../core/utils/speed_band.dart';
 import '../../data/models/hazard_event.dart';
 import '../../data/models/hazard_type.dart';
@@ -73,15 +77,6 @@ class DriveProvider extends ChangeNotifier {
 
   static void _defaultHaptic() => unawaited(HapticFeedback.heavyImpact());
 
-  /// Fallback until a speed-limit sign is confirmed this trip.
-  static const defaultSpeedLimitKph = 60;
-
-  /// Voice when speed exceeds limit by this margin (km/h).
-  static const overspeedMarginKph = 3;
-
-  /// Minimum gap between overspeed voice alerts.
-  static const overspeedCooldown = Duration(seconds: 45);
-
   /// M7 FE-1: trip arms once speed exceeds this.
   static const tripStartKph = 5.0;
 
@@ -97,16 +92,21 @@ class DriveProvider extends ChangeNotifier {
   /// M3: don't speak a sign right after an overspeed warning.
   static const signAfterOverspeedGap = Duration(seconds: 6);
 
+  /// M3 text: skip a text phrase when the sign model showed the same sign
+  /// this recently (e.g. a STOP sign read both ways).
+  static const textSameSignWindow = Duration(seconds: 15);
+
   StreamSubscription<HazardDetection>? _detectionSub;
   StreamSubscription<SignDetection>? _signSub;
   StreamSubscription<SignDetection>? _signReadingSub;
+  StreamSubscription<TextSignReading>? _textSignSub;
   Timer? _signCardTimer;
   SignDetection? _lastSign;
   SignDetection? _visibleSign;
+  TextSignReading? _visibleTextSign;
   StreamSubscription<GpsSample>? _gpsSub;
   Timer? _ticker;
   DateTime? _startedAt;
-  DateTime? _lastOverspeedVoiceAt;
   DateTime? _stationarySince;
 
   DriveStatus _status = DriveStatus.idle;
@@ -114,16 +114,29 @@ class DriveProvider extends ChangeNotifier {
   double _distanceMeters = 0;
   double _speedKph = 0;
   double _maxSpeedKph = 0;
-  int _speedLimitKph = defaultSpeedLimitKph;
   int _overspeedCount = 0;
-  int _overspeedSeconds = 0;
-  bool _wasOverspeed = false;
+
+  /// M4: every speed number comes from [SpeedConfig] (Settings + tuning
+  /// defaults); see `lib/core/speed/`.
+  SpeedConfig _speedConfig = const SpeedConfig();
+  final SpeedFilter _speedFilter = SpeedFilter(const SpeedConfig());
+  final OverspeedMonitor _overspeed = OverspeedMonitor(const SpeedConfig());
+  final SpeedLimitTracker _limits = SpeedLimitTracker(const SpeedConfig());
+
+  /// Index in [_speedWarnings] of the episode still in progress.
+  int? _openWarning;
+
+  /// M3/M4 trip log: signs shown (by title), limits read from signs, and
+  /// each overspeed event with the limit in force.
+  final Map<String, int> _signCounts = {};
+  int _speedLimitsRead = 0;
+  final List<SpeedWarning> _speedWarnings = [];
   bool _usingGps = false;
   bool _settingsVoicePreferred = true;
   bool _hazardAlerts = true;
   bool _wrongWayDemo = false;
   bool _wrongWayVideoTest = false;
-  bool _signDetection = false;
+  bool _signDetection = true;
   bool _pausedBySystem = false;
   DriveStatus? _resumeStatus;
   double? _lastHeadingDegrees;
@@ -148,9 +161,25 @@ class DriveProvider extends ChangeNotifier {
   double get speedKph => _speedKph;
   double get maxSpeedKph => _maxSpeedKph;
   int get overspeedCount => _overspeedCount;
-  int get overspeedSeconds => _overspeedSeconds;
-  int get speedLimitKph => _speedLimitKph;
-  bool get isOverspeed => _speedKph > speedLimitKph;
+  int get speedLimitKph => _limits.limitKph;
+
+  /// M4: where the HUD limit came from (road-type default or a sign).
+  SpeedLimitSource get speedLimitSource => _limits.source;
+
+  /// M4: in a confirmed speeding episode (not just a GPS wobble).
+  bool get isOverspeed => _overspeed.isSpeeding;
+
+  /// M4: seconds into the current speeding episode, or null.
+  int? get overspeedSeconds => _overspeed.current?.secondsAt(DateTime.now());
+
+  /// M4: GPS has no good fix recently, so speeding checks are paused.
+  bool get gpsWeak =>
+      _usingGps && !speedDemoMode && _speedFilter.isStale(DateTime.now());
+
+  /// M4: Settings → Speed demo is driving the speed.
+  bool get speedDemoMode => _speedConfig.demoMode;
+
+  SpeedConfig get speedConfig => _speedConfig;
   bool get usingGps => _usingGps;
   bool get hazardAlertsEnabled => _hazardAlerts;
   DriveAlert? get activeAlert => _activeAlert;
@@ -160,6 +189,7 @@ class DriveProvider extends ChangeNotifier {
   /// trigger the real camera check. Its events are not saved.
   bool get wrongWayVideoTest => _wrongWayVideoTest;
   bool get signDetectionEnabled => _signDetection;
+
   /// Seconds until an M6 warning can fire (demo or real), for the HUD chip.
   int? get wrongWaySecondsLeft => _wrongWaySecondsLeft;
 
@@ -176,9 +206,14 @@ class DriveProvider extends ChangeNotifier {
     final d = _detector;
     return d is CameraYoloHazardDetector && d.usingRealtimeModel;
   }
+
   List<HazardEvent> get events => List.unmodifiable(_events);
   Map<HazardType, int> get counts => Map.unmodifiable(_counts);
   int get hazardCount => _events.length;
+
+  /// Signs shown this drive, by title (M3 trip log).
+  Map<String, int> get signCounts => Map.unmodifiable(_signCounts);
+  int get signCount => _signCounts.values.fold(0, (sum, n) => sum + n);
 
   /// Most recent confirmed sign this drive (kept for M4 speed limits).
   SignDetection? get lastSign => _lastSign;
@@ -189,17 +224,23 @@ class DriveProvider extends ChangeNotifier {
   double get signDebugPeak => _signs.debugPeakScore;
   String get signDebugLabel => _signs.debugPeakLabel;
 
+  /// English sign text shown on the Drive card when no model sign is
+  /// showing; cleared after [signCardDuration].
+  TextSignReading? get visibleTextSign => _visibleTextSign;
+
   /// Spoken alerts follow the voice setting and the in-session mute.
   /// Text-to-speech does not need the microphone.
   bool get voiceEnabled => _settingsVoicePreferred;
 
   SpeedBand get speedBand => SpeedBand.from(
-        speedKph: _speedKph,
-        limitKph: speedLimitKph.toDouble(),
-      );
+    speedKph: _speedKph,
+    limitKph: speedLimitKph.toDouble(),
+    cautionRatio: _speedConfig.cautionRatio,
+  );
 
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final background = state == AppLifecycleState.paused ||
+    final background =
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
     if (background) {
@@ -261,16 +302,25 @@ class DriveProvider extends ChangeNotifier {
     bool hazardAlerts = true,
     bool wrongWayDemoMode = false,
     bool wrongWayVideoTest = false,
-    bool signDetection = false,
+    bool signDetection = true,
+    SpeedConfig? speedConfig,
   }) async {
     _signDetection = signDetection;
     _wrongWayVideoTest = wrongWayVideoTest;
     _language = language;
+    if (speedConfig != null) _applySpeedConfig(speedConfig);
     _settingsVoicePreferred = voiceEnabled;
     _hazardAlerts = hazardAlerts;
     _wrongWayDemo = wrongWayDemoMode;
     _wrongWay.demoForceConflict = wrongWayDemoMode;
     notifyListeners();
+  }
+
+  void _applySpeedConfig(SpeedConfig config) {
+    _speedConfig = config;
+    _speedFilter.config = config;
+    _overspeed.config = config;
+    _limits.config = config;
   }
 
   /// Mutes or unmutes spoken alerts for the current session only.
@@ -345,6 +395,8 @@ class DriveProvider extends ChangeNotifier {
     _signSub = null;
     await _signReadingSub?.cancel();
     _signReadingSub = null;
+    await _textSignSub?.cancel();
+    _textSignSub = null;
     // Settings → Traffic sign detection. Off: no sign model, OCR or cards.
     if (!_signDetection) return;
     final d = _detector;
@@ -353,6 +405,7 @@ class DriveProvider extends ChangeNotifier {
     unawaited(_tts.warmUp());
     _signSub = _signs.detections.listen(_onSign);
     _signReadingSub = _signs.readings.listen(_onSignReading);
+    _textSignSub = _signs.textSigns.listen(_onTextSign);
     d.onFrameTap = _signs.onCameraFrame;
   }
 
@@ -396,6 +449,7 @@ class DriveProvider extends ChangeNotifier {
     if (_status == DriveStatus.idle) return null;
 
     final wasArming = _status == DriveStatus.arming;
+    _closeOverspeedEpisode(_overspeed.finish(DateTime.now()));
     _status = DriveStatus.finished;
     _updateWakelock();
     await _tearDownSensors();
@@ -416,8 +470,13 @@ class DriveProvider extends ChangeNotifier {
       distanceMeters: _distanceMeters,
       maxSpeedKph: _maxSpeedKph,
       overspeedCount: _overspeedCount,
-      overspeedSeconds: _overspeedSeconds,
+      // M7 score and M4 report use the same M4 episode time.
+      overspeedSeconds: _overspeed.totalSecondsAt(DateTime.now()),
       hazards: Map<HazardType, int>.from(_counts),
+      signs: Map<String, int>.from(_signCounts),
+      speedLimitsRead: _speedLimitsRead,
+      speedWarnings: List<SpeedWarning>.from(_speedWarnings),
+      secondsOverLimit: _overspeed.totalSecondsAt(DateTime.now()),
     );
   }
 
@@ -437,8 +496,11 @@ class DriveProvider extends ChangeNotifier {
     _signSub = null;
     await _signReadingSub?.cancel();
     _signReadingSub = null;
+    await _textSignSub?.cancel();
+    _textSignSub = null;
     _signCardTimer?.cancel();
     _visibleSign = null;
+    _visibleTextSign = null;
     await _signs.stop();
     await _detector.stop();
     await _gps.stop();
@@ -516,15 +578,19 @@ class DriveProvider extends ChangeNotifier {
     _syncDetectorSpeed();
     _maxSpeedKph = 0;
     _overspeedCount = 0;
-    _overspeedSeconds = 0;
-    _wasOverspeed = false;
+    _signCounts.clear();
+    _speedLimitsRead = 0;
+    _speedWarnings.clear();
+    _openWarning = null;
+    _speedFilter.reset();
+    _overspeed.reset();
+    _limits.reset();
     _events.clear();
     _counts.clear();
     _activeAlert = null;
     _alertQueue.clear();
     _wrongWaySecondsLeft = null;
     _startedAt = null;
-    _lastOverspeedVoiceAt = null;
     _stationarySince = null;
     _usingGps = false;
     _pausedBySystem = false;
@@ -534,7 +600,7 @@ class DriveProvider extends ChangeNotifier {
     _signCardTimer?.cancel();
     _lastSign = null;
     _visibleSign = null;
-    _speedLimitKph = defaultSpeedLimitKph;
+    _visibleTextSign = null;
     _wrongWay.reset();
     _wrongWay.demoForceConflict = _wrongWayDemo;
     _flow.reset();
@@ -548,9 +614,22 @@ class DriveProvider extends ChangeNotifier {
     if (_status == DriveStatus.idle || _status == DriveStatus.finished) return;
     if (_status == DriveStatus.paused) return;
 
-    _speedKph = sample.speedKph.clamp(0, 200);
-    _syncDetectorSpeed();
-    if (_speedKph > _maxSpeedKph) _maxSpeedKph = _speedKph;
+    // M4: filtered speed (accuracy check, spike removal, smoothing).
+    _speedFilter.add(
+      SpeedFix(
+        at: sample.at ?? DateTime.now(),
+        latitude: sample.latitude,
+        longitude: sample.longitude,
+        speedKph: sample.speedAvailable ? sample.speedKph : null,
+        horizontalAccuracyM: sample.horizontalAccuracyM,
+        speedAccuracyMps: sample.speedAccuracyMps,
+      ),
+    );
+    if (!speedDemoMode) {
+      _speedKph = _speedFilter.speedKph;
+      _syncDetectorSpeed();
+      if (_speedKph > _maxSpeedKph) _maxSpeedKph = _speedKph;
+    }
     _lastHeadingDegrees = sample.headingDegrees;
     _lastHeadingAccurate = WrongWayService.isHeadingUsable(
       sample.headingDegrees,
@@ -565,7 +644,6 @@ class DriveProvider extends ChangeNotifier {
       return;
     }
 
-    _handleOverspeedLogic();
     notifyListeners();
   }
 
@@ -579,11 +657,22 @@ class DriveProvider extends ChangeNotifier {
 
     _elapsedSeconds++;
 
-    if (!_usingGps) {
-      // Indoor tests have no GPS. Keep speed under the 60 km/h limit so
-      // overspeed banners do not fire while you point the camera at a screen.
+    if (speedDemoMode) {
+      // M4 demo: simulated speed that goes over the limit (Settings).
+      _speedKph = demoSpeedKph(
+        second: _elapsedSeconds,
+        limitKph: speedLimitKph,
+        config: _speedConfig,
+      );
+      _syncDetectorSpeed();
+      if (_speedKph > _maxSpeedKph) _maxSpeedKph = _speedKph;
+    } else if (!_usingGps) {
+      // Indoor tests have no GPS. Wander well under the limit so overspeed
+      // banners do not fire while you point the camera at a screen.
       final drift = (_random.nextDouble() - 0.5) * 4;
-      _speedKph = (_speedKph + drift).clamp(28, 48);
+      final top = (speedLimitKph - _speedConfig.demoUnderKph).toDouble();
+      final floor = top / 2;
+      _speedKph = (_speedKph + drift).clamp(floor, top < floor ? floor : top);
       _syncDetectorSpeed();
       if (_speedKph > _maxSpeedKph) _maxSpeedKph = _speedKph;
     }
@@ -591,9 +680,9 @@ class DriveProvider extends ChangeNotifier {
     // Integrate distance for this 1-second slice.
     _distanceMeters += _speedKph * 1000 / 3600;
 
-    // M7: time over the limit feeds the safety score. Real GPS speed only,
-    // same rule as the overspeed alert.
-    if (_usingGps && isOverspeed) _overspeedSeconds++;
+    // M4: a sign limit expires after a distance or time without a new sign.
+    _limits.update(odometerM: _distanceMeters, now: DateTime.now());
+    _handleOverspeedLogic(DateTime.now());
 
     // M6: one tick per second so confirm timers stay accurate.
     _handleWrongWayLogic(
@@ -645,8 +734,7 @@ class DriveProvider extends ChangeNotifier {
             speedKph: _speedKph,
           ),
         );
-        _counts[HazardType.wrongWay] =
-            (_counts[HazardType.wrongWay] ?? 0) + 1;
+        _counts[HazardType.wrongWay] = (_counts[HazardType.wrongWay] ?? 0) + 1;
       }
       if (!_hazardAlerts) return;
       _wrongWayActive = true;
@@ -679,33 +767,58 @@ class DriveProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _handleOverspeedLogic() {
-    if (!_usingGps) return;
-    final over = _speedKph > speedLimitKph;
-    if (over && !_wasOverspeed) {
+  /// M4: speeding episodes, banner and voice ([OverspeedMonitor]).
+  void _handleOverspeedLogic(DateTime now) {
+    final signalOk = speedDemoMode || (_usingGps && !_speedFilter.isStale(now));
+    final update = _overspeed.update(
+      speedKph: _speedKph,
+      limitKph: speedLimitKph,
+      limitFromSign: _limits.fromSign,
+      now: now,
+      signalOk: signalOk,
+    );
+
+    final started = update.started;
+    if (started != null) {
       _overspeedCount++;
-      _enqueueAlert(
-        DriveAlert.overspeed(
-          speedKph: _speedKph,
-          limitKph: speedLimitKph,
+      _speedWarnings.add(
+        SpeedWarning(
+          limitKph: started.limitKph,
+          speedKph: started.peakSpeedKph,
+          limitFromSign: started.limitFromSign,
         ),
       );
+      _openWarning = _speedWarnings.length - 1;
+      if (_speedConfig.alertsEnabled) {
+        _enqueueAlert(
+          DriveAlert.overspeed(speedKph: _speedKph, limitKph: started.limitKph),
+        );
+      }
     }
-    _wasOverspeed = over;
+    _closeOverspeedEpisode(update.ended);
 
-    // Voice only when over by a margin, with cooldown (M4 FE-4 / FE-5).
-    final shouldWarn =
-        _speedKph > speedLimitKph + overspeedMarginKph && voiceEnabled;
-    if (!shouldWarn) return;
-
-    final now = DateTime.now();
-    final last = _lastOverspeedVoiceAt;
-    if (last != null && now.difference(last) < overspeedCooldown) return;
-
-    _lastOverspeedVoiceAt = now;
+    if (update.voice == OverspeedVoice.none) return;
+    if (!_speedConfig.alertsEnabled || !voiceEnabled) return;
     unawaited(
-      _tts.announceOverspeed(_language, limitKph: speedLimitKph),
+      _tts.announceOverspeed(
+        _language,
+        limitKph: speedLimitKph,
+        severe: update.voice == OverspeedVoice.severe,
+      ),
     );
+  }
+
+  /// Writes the finished episode's length and peak into its trip warning.
+  void _closeOverspeedEpisode(OverspeedEpisode? ended) {
+    final index = _openWarning;
+    if (ended == null || index == null || index >= _speedWarnings.length) {
+      return;
+    }
+    _speedWarnings[index] = _speedWarnings[index].finished(
+      durationSeconds: ended.secondsAt(ended.endedAt ?? DateTime.now()),
+      peakSpeedKph: ended.peakSpeedKph,
+    );
+    _openWarning = null;
   }
 
   void _checkStationaryAutoEnd() {
@@ -920,11 +1033,7 @@ class DriveProvider extends ChangeNotifier {
     _enqueueAlert(DriveAlert.hazard(event));
     if (voiceEnabled) {
       unawaited(
-        _tts.announceHazard(
-          ahead.hazard.type,
-          _language,
-          etaSeconds: eta,
-        ),
+        _tts.announceHazard(ahead.hazard.type, _language, etaSeconds: eta),
       );
     }
     debugPrint(
@@ -953,12 +1062,10 @@ class DriveProvider extends ChangeNotifier {
   void _onSign(SignDetection sign) {
     if (!_signsActive) return;
 
+    _countSign(sign.sign.title);
     _showSignCard(sign);
-    _enqueueAlert(DriveAlert.sign(sign));
     notifyListeners();
 
-    // One-class boards wait for OCR so the spoken limit matches the HUD.
-    if (sign.sign == TrafficSign.genericSign) return;
     if (sign.sign.action != SignAction.speak || !_signMayTalk) return;
     unawaited(
       _tts.announceSign(
@@ -974,58 +1081,89 @@ class DriveProvider extends ChangeNotifier {
     if (!_signsActive) return;
 
     final limit = reading.ocrSpeedLimit;
-    final english = reading.ocrEnglish;
-    final urdu = reading.ocrUrdu;
-    final spoken = english != null &&
-        english.isNotEmpty &&
-        english != 'Traffic sign ahead';
-
-    if (reading.sign.isSpeedLimitCandidate ||
-        reading.sign == TrafficSign.genericSign) {
+    if (reading.sign.isSpeedLimitCandidate) {
       // M4: only an OCR-read number changes the limit, never the label.
-      if (limit == null && reading.sign.isSpeedLimitCandidate) return;
-      if (limit != null) _speedLimitKph = limit;
+      if (limit == null) return;
+      _applySignLimit(limit);
       _showSignCard(reading);
-      _enqueueAlert(DriveAlert.sign(reading));
       notifyListeners();
-      if (!_signMayTalk) return;
-      if (spoken) {
-        unawaited(
-          _tts.announceSign(
-            _language,
-            english: english,
-            urdu: (urdu == null || urdu.isEmpty) ? english : urdu,
-          ),
-        );
-        return;
-      }
-      if (limit != null) {
+      if (_signMayTalk) {
         unawaited(_tts.announceSpeedLimit(_language, limitKph: limit));
       }
       return;
     }
 
-    // Named classes: keep the card, speak OCR meaning when we have one.
+    // Other signs: add the OCR text to the card already on screen. Raw OCR
+    // text is never spoken (too noisy).
     final visible = _visibleSign;
     if (visible == null || !visible.sameSightingAs(reading)) return;
     _visibleSign = reading;
     _lastSign = reading;
-    _enqueueAlert(DriveAlert.sign(reading));
     notifyListeners();
-    if (_signMayTalk && spoken) {
-      unawaited(
-        _tts.announceSign(
-          _language,
-          english: english,
-          urdu: (urdu == null || urdu.isEmpty) ? english : urdu,
-        ),
-      );
+  }
+
+  /// M3 text: English sign text confirmed by OCR (phrases and text-board
+  /// speed limits) from [SignDetector.textSigns].
+  void _onTextSign(TextSignReading reading) {
+    if (!_signsActive) return;
+
+    final limit = reading.speedLimit;
+    if (limit != null) {
+      // M4: a text board like "SPEED LIMIT 60" sets the limit too.
+      _applySignLimit(limit);
+      _showTextCard(reading);
+      notifyListeners();
+      if (_signMayTalk) {
+        unawaited(_tts.announceSpeedLimit(_language, limitKph: limit));
+      }
+      return;
     }
+
+    final phrase = reading.phrase;
+    if (phrase == null) return;
+    final last = _lastSign;
+    final sameAsModelSign =
+        phrase.relatedSign != null &&
+        last != null &&
+        last.sign.classLabel == phrase.relatedSign &&
+        reading.at.difference(last.at) < textSameSignWindow;
+    if (sameAsModelSign) return;
+
+    _countSign(phrase.title);
+    _showTextCard(reading);
+    notifyListeners();
+    if (!phrase.speak || !_signMayTalk) return;
+    unawaited(
+      _tts.announceSign(_language, english: phrase.english, urdu: phrase.urdu),
+    );
+  }
+
+  /// M4: a limit read from a sign becomes the HUD limit and is logged.
+  void _applySignLimit(int limit) {
+    _limits.setFromSign(limit, odometerM: _distanceMeters, now: DateTime.now());
+    _speedLimitsRead++;
+    _countSign('Speed limit $limit');
+  }
+
+  void _countSign(String title) {
+    _signCounts[title] = (_signCounts[title] ?? 0) + 1;
+  }
+
+  void _showTextCard(TextSignReading reading) {
+    _visibleSign = null;
+    _visibleTextSign = reading;
+    _signCardTimer?.cancel();
+    _signCardTimer = Timer(signCardDuration, () {
+      if (!identical(_visibleTextSign, reading)) return;
+      _visibleTextSign = null;
+      notifyListeners();
+    });
   }
 
   void _showSignCard(SignDetection sign) {
     _lastSign = sign;
     _visibleSign = sign;
+    _visibleTextSign = null;
     _signCardTimer?.cancel();
     _signCardTimer = Timer(signCardDuration, () {
       final visible = _visibleSign;
@@ -1039,7 +1177,7 @@ class DriveProvider extends ChangeNotifier {
   /// handled inside [TtsService.announceSign]).
   bool get _signMayTalk {
     if (!voiceEnabled) return false;
-    final lastOverspeed = _lastOverspeedVoiceAt;
+    final lastOverspeed = _overspeed.lastVoiceAt;
     return lastOverspeed == null ||
         DateTime.now().difference(lastOverspeed) >= signAfterOverspeedGap;
   }
@@ -1049,6 +1187,7 @@ class DriveProvider extends ChangeNotifier {
     _detectionSub?.cancel();
     _signSub?.cancel();
     _signReadingSub?.cancel();
+    _textSignSub?.cancel();
     _signCardTimer?.cancel();
     final d = _detector;
     if (d is CameraYoloHazardDetector) {

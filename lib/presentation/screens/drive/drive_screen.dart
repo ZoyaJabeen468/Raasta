@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/speed/speed_limit_tracker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/trip_record.dart';
 import '../../../data/services/camera_yolo_detector.dart';
@@ -93,6 +94,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
       wrongWayDemoMode: settings.wrongWayDemoMode,
       wrongWayVideoTest: settings.wrongWayVideoTest,
       signDetection: settings.signDetection,
+      speedConfig: settings.speedConfig,
     );
     _drive = drive..addListener(_onDriveChanged);
     await drive.start();
@@ -148,9 +150,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
     _alertTimer?.cancel();
     _drive?.removeListener(_onDriveChanged);
     // Rest of app stays portrait.
-    SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-    ]);
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
     super.dispose();
   }
 
@@ -261,6 +261,11 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                       hazardCount: drive.hazardCount,
                       usingGps: drive.usingGps,
                       arming: drive.isArming,
+                      limitFromSign:
+                          drive.speedLimitSource == SpeedLimitSource.sign,
+                      gpsWeak: drive.gpsWeak,
+                      speedDemo: drive.speedDemoMode,
+                      overspeedSeconds: drive.overspeedSeconds,
                     ),
                   ),
                   Expanded(
@@ -282,7 +287,10 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                DriveSignCard(sign: drive.visibleSign),
+                                DriveSignCard(
+                                  sign: drive.visibleSign,
+                                  textSign: drive.visibleTextSign,
+                                ),
                                 const SizedBox(height: 8),
                                 DriveAlertToast(
                                   alert: drive.activeAlert,
@@ -338,8 +346,7 @@ class _DriveCenterChips extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (drive.wrongWaySecondsLeft != null &&
-                !drive.wrongWayActive) ...[
+            if (drive.wrongWaySecondsLeft != null && !drive.wrongWayActive) ...[
               _WrongWayProgressChip(
                 seconds: drive.wrongWaySecondsLeft!,
                 demo: drive.wrongWayDemoMode,
@@ -409,10 +416,7 @@ class _WrongWayFlowChip extends StatelessWidget {
 }
 
 class _WrongWayProgressChip extends StatelessWidget {
-  const _WrongWayProgressChip({
-    required this.seconds,
-    required this.demo,
-  });
+  const _WrongWayProgressChip({required this.seconds, required this.demo});
 
   final int seconds;
   final bool demo;
@@ -431,8 +435,11 @@ class _WrongWayProgressChip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.u_turn_left_rounded,
-              color: AppColors.amber.withValues(alpha: 0.95), size: 20),
+          Icon(
+            Icons.u_turn_left_rounded,
+            color: AppColors.amber.withValues(alpha: 0.95),
+            size: 20,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -591,8 +598,8 @@ class _Controls extends StatelessWidget {
             label: !pauseEnabled
                 ? 'Pause unavailable while waiting for trip to start'
                 : paused
-                    ? 'Resume drive'
-                    : 'Pause drive',
+                ? 'Resume drive'
+                : 'Pause drive',
             onTap: onPause,
             size: 48,
             tint: pauseEnabled ? Colors.white : Colors.white38,
@@ -610,7 +617,11 @@ class _Controls extends StatelessWidget {
                 child: const SizedBox(
                   width: 58,
                   height: 58,
-                  child: Icon(Icons.stop_rounded, color: Colors.white, size: 28),
+                  child: Icon(
+                    Icons.stop_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
                 ),
               ),
             ),

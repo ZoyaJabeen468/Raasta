@@ -19,6 +19,10 @@ class DriveHud extends StatelessWidget {
     this.arming = false,
     this.compact = false,
     this.onStartNow,
+    this.limitFromSign = false,
+    this.gpsWeak = false,
+    this.speedDemo = false,
+    this.overspeedSeconds,
   });
 
   final double speedKph;
@@ -31,6 +35,18 @@ class DriveHud extends StatelessWidget {
   final bool arming;
   final bool compact;
   final VoidCallback? onStartNow;
+
+  /// M4: the limit was read from a road sign (else the road-type default).
+  final bool limitFromSign;
+
+  /// M4: no good GPS fix recently; speeding checks are paused.
+  final bool gpsWeak;
+
+  /// M4: Settings → Speed demo is driving the speed.
+  final bool speedDemo;
+
+  /// M4: seconds into the current speeding episode, or null.
+  final int? overspeedSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -51,17 +67,16 @@ class DriveHud extends StatelessWidget {
             speedLimitKph: speedLimitKph,
             band: band,
             compact: compact,
+            limitFromSign: limitFromSign,
           ),
           SizedBox(height: compact ? 8 : 10),
           if (arming)
             _ArmingRow(compact: compact, onStartNow: onStartNow)
           else
             Text(
-              usingGps
-                  ? _bandLabel(band)
-                  : 'Simulated speed · enable location for GPS',
+              _statusLine(),
               style: GoogleFonts.dmSans(
-                color: Colors.white60,
+                color: gpsWeak ? AppColors.amber : Colors.white60,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
               ),
@@ -105,6 +120,16 @@ class DriveHud extends StatelessWidget {
     );
   }
 
+  String _statusLine() {
+    final source = limitFromSign ? 'sign limit' : 'default limit';
+    if (speedDemo) return 'Speed demo · simulated · $source';
+    if (!usingGps) return 'Simulated speed · enable location for GPS';
+    if (gpsWeak) return 'GPS weak · speed checks paused';
+    final over = overspeedSeconds;
+    if (over != null) return 'Over limit · ${over}s · $source';
+    return '${_bandLabel(band)} · $source';
+  }
+
   String _bandLabel(SpeedBand band) {
     return switch (band) {
       SpeedBand.safe => 'Within limit',
@@ -120,12 +145,14 @@ class _SpeedRow extends StatelessWidget {
     required this.speedLimitKph,
     required this.band,
     required this.compact,
+    this.limitFromSign = false,
   });
 
   final double speedKph;
   final int speedLimitKph;
   final SpeedBand band;
   final bool compact;
+  final bool limitFromSign;
 
   @override
   Widget build(BuildContext context) {
@@ -165,14 +192,27 @@ class _SpeedRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                'LIMIT',
-                style: GoogleFonts.dmSans(
-                  color: Colors.white54,
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.8,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (limitFromSign) ...[
+                    const Icon(
+                      Icons.signpost_outlined,
+                      size: 11,
+                      color: AppColors.amber,
+                    ),
+                    const SizedBox(width: 3),
+                  ],
+                  Text(
+                    limitFromSign ? 'SIGN' : 'LIMIT',
+                    style: GoogleFonts.dmSans(
+                      color: limitFromSign ? AppColors.amber : Colors.white54,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 2),
               Text(

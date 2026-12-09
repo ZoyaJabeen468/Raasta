@@ -14,21 +14,18 @@ enum SignAction {
   ignore,
 }
 
-/// M3 traffic-sign classes. The shipped TFLite is one class (`sign`).
-/// The 24 named values stay for OCR phrases and older 22/24-class heads.
+/// M3 traffic-sign classes (raasta_signs.tflite, 24 classes).
 ///
-/// Declaration order of the first 24 MUST match those older class ids (0–23).
+/// Declaration order MUST match the model's class ids (0–23).
 enum TrafficSign {
-  mph20(
-    classLabel: '20_mph',
-    // UK 20 mph is class 0. Empty scenes and Pakistani 60 km/h discs
-    // both collapse here, so the label alone is never spoken or used as a
-    // limit. It is only a round speed-limit candidate sent to OCR
-    // (see [isSpeedLimitCandidate]).
+  speedLimit(
+    classLabel: 'speed_limit',
+    // v3 model: every round speed-limit disc (20…120 km/h) is class 0.
+    // The label alone is never spoken or used as a limit: the number is
+    // read by OCR (see [isSpeedLimitCandidate]). Most false positives on
+    // empty road land here too, and OCR finding no valid number drops them.
     action: SignAction.ignore,
-    title: 'Speed limit 20',
-    english: 'Speed limit 20 ahead',
-    urdu: 'آگے رفتار کی حد بیس ہے۔',
+    title: 'Speed limit',
     icon: Icons.speed_rounded,
     color: AppColors.amber,
   ),
@@ -230,18 +227,6 @@ enum TrafficSign {
     urdu: 'پیلی بتی ہے۔',
     icon: Icons.traffic_rounded,
     color: AppColors.amber,
-  ),
-
-  /// Single-class detector (`signLabels = ['sign']`). The box is a sign;
-  /// OCR may still read a speed-limit number from the crop.
-  genericSign(
-    classLabel: 'sign',
-    action: SignAction.speak,
-    title: 'Traffic sign',
-    english: 'Traffic sign ahead',
-    urdu: 'آگے ٹریفک نشان ہے۔',
-    icon: Icons.traffic_rounded,
-    color: AppColors.amber,
   );
 
   const TrafficSign({
@@ -270,26 +255,34 @@ enum TrafficSign {
 
   /// Round speed-limit disc whose number must be read by OCR. Silent on its
   /// own; only an OCR-read number may change the HUD limit.
-  bool get isSpeedLimitCandidate => this == mph20;
+  bool get isSpeedLimitCandidate => this == speedLimit;
+
+  /// Traffic lights are the v3 model's other main source of false
+  /// positives (test precision red 0.51, green 0.67 at the default
+  /// threshold), so they need a little more confidence.
+  bool get isTrafficLight =>
+      this == redLight ||
+      this == yellowLight ||
+      this == greenLight ||
+      this == trafficLight;
 
   /// Sent to OCR once confirmed: every surfaced sign plus the candidate.
   bool get wantsOcr => action != SignAction.ignore || isSpeedLimitCandidate;
 
   static const numClasses = 24;
 
-  /// 24-class id (0–23) → sign. [genericSign] is not part of that head.
+  /// 24-class id (0–23) → sign.
   static TrafficSign? fromClassId(int id) {
-    if (id < 0 || id >= numClasses) return null;
+    if (id < 0 || id >= values.length) return null;
     return values[id];
   }
 
-  /// Maps a class id using the exported head width (1 / 22 / 24).
+  /// Maps a class id using the exported head width (22-class v2 or 24-class).
   static TrafficSign? fromModel(int id, int classCount) {
-    if (classCount == 1) return id == 0 ? genericSign : null;
     if (classCount == 24) return fromClassId(id);
     if (classCount != 22) return null;
     return switch (id) {
-      0 => mph20,
+      0 => speedLimit,
       1 => busStop,
       2 => doNotEnter,
       3 => doNotStop,

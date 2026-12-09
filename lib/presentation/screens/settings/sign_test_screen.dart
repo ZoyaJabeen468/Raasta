@@ -9,6 +9,10 @@ import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_palette.dart';
+import '../../../core/utils/sign_phrases.dart';
+import '../../../core/utils/sign_text_parser.dart';
+import '../../../core/utils/urdu_sign_phrases.dart';
+import '../../../data/services/urdu_ocr_service.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
 import '../../../data/models/traffic_sign.dart';
 import '../../../data/services/ocr_service.dart';
@@ -38,12 +42,36 @@ class _SignResult {
   final String? note;
 }
 
+/// One block of text OCR found anywhere in the photo, and what it means.
+class _TextResult {
+  const _TextResult({
+    required this.text,
+    this.phrase,
+    this.speedLimit,
+    this.edits = 0,
+    this.urdu = false,
+  });
+
+  final String text;
+  final SignPhrase? phrase;
+  final int? speedLimit;
+
+  /// Letters the matcher corrected (0 = exact).
+  final int edits;
+
+  /// Read by the Urdu OCR (Tesseract) rather than English (ML Kit).
+  final bool urdu;
+
+  bool get isSign => phrase != null || speedLimit != null;
+}
+
 class _SignTestScreenState extends State<SignTestScreen> {
   /// OCR only the most confident boxes, like the live gate.
   static const _maxOcrBoxes = 3;
 
   final _model = SignInterpreter(stillImage: true);
   final _ocr = OcrService();
+  final _urdu = UrduOcrService();
   final _tts = TtsService();
 
   bool _busy = false;
@@ -51,6 +79,7 @@ class _SignTestScreenState extends State<SignTestScreen> {
   Uint8List? _preview;
   double _aspect = 1;
   List<_SignResult> _results = const [];
+  List<_TextResult> _textResults = const [];
 
   @override
   void dispose() {
@@ -74,6 +103,7 @@ class _SignTestScreenState extends State<SignTestScreen> {
       _busy = true;
       _error = null;
       _results = const [];
+      _textResults = const [];
     });
     try {
       await _analyze(await picked.readAsBytes());
@@ -145,22 +175,74 @@ class _SignTestScreenState extends State<SignTestScreen> {
         ),
       );
     }
-    if (mounted) setState(() => _results = results);
+
+    // Scene text: every text block in the photo, as the Drive screen's
+    // 4-second scan reads the top of the camera frame.
+    final texts = <_TextResult>[];
+    if (OcrService.isSupported) {
+      final blocks = await _ocr.readScene(rgb) ?? const <OcrTextBlock>[];
+      for (final b in blocks) {
+        final text = cleanSignText(b.text);
+        if (text.isEmpty) continue;
+        final limit = parseBoardSpeedLimit(text);
+        final match = limit == null
+            ? matchSignPhrase(
+                text,
+                minCoverage: SignDetector.sceneMinCoverage,
+              )
+            : null;
+        texts.add(
+          _TextResult(
+            text: text,
+            phrase: match?.phrase,
+            speedLimit: limit,
+            edits: match?.edits ?? 0,
+          ),
+        );
+      }
+    }
+    // Urdu text: Tesseract on the whole photo, line by line, as the Drive
+    // screen does every 12 s.
+    if (UrduOcrService.isSupported) {
+      final urdu = await _urdu.readUrdu(rgb);
+      if (urdu != null && urdu.isNotEmpty) {
+        for (final line in urduCandidateLines(urdu)) {
+          final limit = parseUrduSpeedLimit(line);
+          final match = limit == null
+              ? matchUrduSignPhrase(
+                  line,
+                  minCoverage: SignDetector.urduMinCoverage,
+                )
+              : null;
+          // Line pairs are only worth listing when they match something.
+          final isPair = !urdu.contains(line);
+          if (isPair && limit == null && match == null) continue;
+          texts.add(
+            _TextResult(
+              text: line,
+              phrase: match?.phrase,
+              speedLimit: limit,
+              edits: match?.edits ?? 0,
+              urdu: true,
+            ),
+          );
+        }
+      }
+    }
+    // Road-sign text first.
+    texts.sort((a, b) => (b.isSign ? 1 : 0).compareTo(a.isSign ? 1 : 0));
+    if (mounted) {
+      setState(() {
+        _results = results;
+        _textResults = texts;
+      });
+    }
   }
 
   Future<void> _speak(_SignResult r) async {
     final language = context.read<SettingsProvider>().settings.language;
     final sign = r.detection.sign;
-    final ocr = r.ocr;
-    if (ocr != null && ocr.hasSpokenMeaning) {
-      await _tts.announceSign(
-        language,
-        english: ocr.english,
-        urdu: ocr.urdu,
-      );
-      return;
-    }
-    final limit = ocr?.speedLimit;
+    final limit = r.ocr?.speedLimit;
     if (sign.isSpeedLimitCandidate) {
       if (limit == null) {
         _showSnack('No speed limit read, so the app stays silent.');
@@ -169,11 +251,23 @@ class _SignTestScreenState extends State<SignTestScreen> {
       await _tts.announceSpeedLimit(language, limitKph: limit);
       return;
     }
-    if (sign.english.isEmpty) {
-      _showSnack('No spoken meaning for this board.');
+    await _tts.announceSign(language, english: sign.english, urdu: sign.urdu);
+  }
+
+  Future<void> _speakText(_TextResult r) async {
+    final language = context.read<SettingsProvider>().settings.language;
+    final limit = r.speedLimit;
+    if (limit != null) {
+      await _tts.announceSpeedLimit(language, limitKph: limit);
       return;
     }
-    await _tts.announceSign(language, english: sign.english, urdu: sign.urdu);
+    final phrase = r.phrase;
+    if (phrase == null) return;
+    await _tts.announceSign(
+      language,
+      english: phrase.english,
+      urdu: phrase.urdu,
+    );
   }
 
   void _showSnack(String text) {
@@ -260,6 +354,27 @@ class _SignTestScreenState extends State<SignTestScreen> {
                 _ResultCard(result: r, onSpeak: () => _speak(r)),
                 const SizedBox(height: 10),
               ],
+              if (!_busy && OcrService.isSupported) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Text in the photo',
+                  style: GoogleFonts.sora(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_textResults.isEmpty)
+                  Text(
+                    'No text found.',
+                    style: GoogleFonts.dmSans(color: p.textSecondary),
+                  ),
+                for (final t in _textResults) ...[
+                  _TextResultCard(result: t, onSpeak: () => _speakText(t)),
+                  const SizedBox(height: 8),
+                ],
+              ],
             ],
           ],
         ),
@@ -331,6 +446,12 @@ class _ResultCard extends StatelessWidget {
                       : (ocr.text.isEmpty ? '(none)' : '"${ocr.text}"'),
                 ),
                 line('Speed limit', ocr?.speedLimit?.toString() ?? '-'),
+                if (ocr != null && ocr.text.isNotEmpty)
+                  line(
+                    'Phrase',
+                    matchSignPhrase(ocr.text, minCoverage: 0)?.phrase.title ??
+                        '-',
+                  ),
                 if (ocr != null) line('OCR time', '${ocr.elapsedMs} ms'),
               ],
             ),
@@ -348,6 +469,72 @@ class _ResultCard extends StatelessWidget {
   static String _actionLabel(TrafficSign sign) {
     if (sign.isSpeedLimitCandidate) return 'speed-limit candidate (OCR)';
     return sign.action.name;
+  }
+}
+
+class _TextResultCard extends StatelessWidget {
+  const _TextResultCard({required this.result, required this.onSpeak});
+
+  final _TextResult result;
+  final VoidCallback onSpeak;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final phrase = result.phrase;
+    final limit = result.speedLimit;
+    final String meaning;
+    if (limit != null) {
+      meaning = 'Speed limit $limit (sets the HUD limit)';
+    } else if (phrase != null) {
+      final voice = phrase.speak ? 'spoken' : 'card only';
+      final fixed = result.edits > 0 ? ', ${result.edits} letter(s) fixed' : '';
+      meaning = '${phrase.title} ($voice$fixed)';
+    } else {
+      meaning = 'Not a road-sign phrase (ignored)';
+    }
+    final label = result.urdu ? 'Urdu · $meaning' : meaning;
+
+    return AppCard(
+      child: Row(
+        children: [
+          Icon(
+            result.isSign ? Icons.text_fields_rounded : Icons.notes_rounded,
+            color: result.isSign ? AppColors.amber : p.textSecondary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '"${result.text}"',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(
+                    color: p.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: GoogleFonts.dmSans(
+                    color: result.isSign ? AppColors.amber : p.textSecondary,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Speak',
+            onPressed: result.isSign ? onSpeak : null,
+            icon: const Icon(Icons.volume_up_rounded),
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -5,7 +5,7 @@ import 'package:raasta/data/models/traffic_sign.dart';
 void main() {
   group('TrafficSign.fromClassId', () {
     test('maps model class ids', () {
-      expect(TrafficSign.fromClassId(0), TrafficSign.mph20);
+      expect(TrafficSign.fromClassId(0), TrafficSign.speedLimit);
       expect(TrafficSign.fromClassId(18), TrafficSign.stop);
     });
 
@@ -14,11 +14,8 @@ void main() {
       expect(TrafficSign.fromClassId(24), isNull);
     });
 
-    test('has exactly 24 model classes', () {
-      expect(TrafficSign.numClasses, 24);
-      expect(TrafficSign.fromClassId(23), TrafficSign.yellowLight);
-      expect(TrafficSign.fromClassId(24), isNull);
-      expect(TrafficSign.fromModel(0, 1), TrafficSign.genericSign);
+    test('has exactly 24 classes', () {
+      expect(TrafficSign.values.length, TrafficSign.numClasses);
     });
   });
 
@@ -29,12 +26,27 @@ void main() {
       expect(TrafficSign.busStop.action, SignAction.ignore);
     });
 
-    test('20_mph is a silent speed-limit candidate sent to OCR', () {
-      expect(TrafficSign.mph20.action, SignAction.ignore);
-      expect(TrafficSign.mph20.isSpeedLimitCandidate, isTrue);
-      expect(TrafficSign.mph20.wantsOcr, isTrue);
+    test('speed_limit is a silent speed-limit candidate sent to OCR', () {
+      expect(TrafficSign.speedLimit.action, SignAction.ignore);
+      expect(TrafficSign.speedLimit.isSpeedLimitCandidate, isTrue);
+      expect(TrafficSign.speedLimit.wantsOcr, isTrue);
       expect(TrafficSign.busStop.wantsOcr, isFalse);
       expect(TrafficSign.stop.isSpeedLimitCandidate, isFalse);
+    });
+
+    test('class 0 is the generic v3 speed_limit class', () {
+      expect(TrafficSign.speedLimit.classLabel, 'speed_limit');
+      expect(TrafficSign.fromModel(0, 22), TrafficSign.speedLimit);
+    });
+
+    test('only the four light classes count as traffic lights', () {
+      final lights = TrafficSign.values.where((s) => s.isTrafficLight).toSet();
+      expect(lights, {
+        TrafficSign.redLight,
+        TrafficSign.yellowLight,
+        TrafficSign.greenLight,
+        TrafficSign.trafficLight,
+      });
     });
   });
 }

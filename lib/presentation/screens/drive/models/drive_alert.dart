@@ -49,7 +49,7 @@ class DriveAlert {
   }
 
   factory DriveAlert.sign(SignDetection detection) {
-    final meaning = detection.ocrTitle ?? detection.sign.name;
+    final meaning = detection.sign.name;
     return DriveAlert(
       id: 'sign_${detection.at.microsecondsSinceEpoch}_$meaning',
       kind: DriveAlertKind.sign,
@@ -88,7 +88,7 @@ class DriveAlert {
   String get severityLabel {
     if (kind == DriveAlertKind.overspeed) return 'WARNING';
     if (kind == DriveAlertKind.sign) {
-      final title = sign?.ocrTitle ?? sign?.sign.title ?? '';
+      final title = sign?.sign.title ?? '';
       if (sign?.ocrSpeedLimit != null || title.startsWith('Limit')) {
         return 'LIMIT';
       }
@@ -145,8 +145,9 @@ class DriveAlert {
     if (kind == DriveAlertKind.sign) {
       final d = sign;
       if (d == null) return 'Traffic sign';
-      return d.ocrTitle ??
-          (d.ocrSpeedLimit != null ? 'Limit ${d.ocrSpeedLimit}' : d.sign.title);
+      return d.ocrSpeedLimit != null
+          ? 'Limit ${d.ocrSpeedLimit}'
+          : d.sign.title;
     }
     if (event!.unsureAnimal && event!.type.emoji != null) return 'Animal';
     return event!.type.label;
@@ -161,12 +162,6 @@ class DriveAlert {
     if (kind == DriveAlertKind.sign) {
       final d = sign;
       if (d == null) return 'Traffic sign detected.';
-      final spoken = d.ocrEnglish;
-      if (spoken != null &&
-          spoken.isNotEmpty &&
-          spoken != 'Traffic sign ahead') {
-        return spoken;
-      }
       if (d.ocrSpeedLimit != null) {
         return 'Speed limit ${d.ocrSpeedLimit} km/h.';
       }

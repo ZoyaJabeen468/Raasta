@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/speed/speed_config.dart';
 import '../models/app_settings.dart';
 import '../models/driver_details.dart';
 import '../models/language_preference.dart';
@@ -28,6 +29,11 @@ class LocalStore {
   static const _wrongWayDemoKey = 'wrong_way_demo';
   static const _wrongWayVideoTestKey = 'wrong_way_video_test';
   static const _signDetectionKey = 'sign_detection';
+  static const _speedAlertsKey = 'speed_alerts';
+  static const _roadTypeKey = 'speed_road_type';
+  static const _customLimitKey = 'speed_custom_limit_kph';
+  static const _toleranceKey = 'speed_tolerance_kph';
+  static const _speedDemoKey = 'speed_demo';
 
   bool _ready = false;
 
@@ -46,7 +52,13 @@ class LocalStore {
   @visibleForTesting
   Future<void> initAt(String dir) async {
     Hive.init(dir);
-    for (final b in [_usersBox, _tripsBox, _driversBox, _hazardMapBox, _outboxBox]) {
+    for (final b in [
+      _usersBox,
+      _tripsBox,
+      _driversBox,
+      _hazardMapBox,
+      _outboxBox,
+    ]) {
       await Hive.openBox(b);
     }
     _ready = true;
@@ -75,8 +87,12 @@ class LocalStore {
   /// Remembers that `users/{uid}/{collection}/{id}` must be uploaded (or
   /// deleted) the next time the phone is online. One entry per document,
   /// so ten edits while offline are one upload.
-  Future<void> _queue(String uid, String collection, String id,
-      {bool delete = false}) async {
+  Future<void> _queue(
+    String uid,
+    String collection,
+    String id, {
+    bool delete = false,
+  }) async {
     if (_restoring || uid.isEmpty) return;
     await _box(_outboxBox).put(SyncOp.keyFor(uid, collection, id), {
       'op': delete ? 'delete' : 'put',
@@ -226,8 +242,12 @@ class LocalStore {
         .toList();
     await box.deleteAll(keys);
     for (final k in keys) {
-      await _queue(userId, SyncOp.trips, k.substring(prefix.length),
-          delete: true);
+      await _queue(
+        userId,
+        SyncOp.trips,
+        k.substring(prefix.length),
+        delete: true,
+      );
     }
   }
 
@@ -236,9 +256,9 @@ class LocalStore {
   /// Road hazards saved with their location (shared by everyone who drives
   /// with this phone: they describe the road, not the driver).
   List<Map<dynamic, dynamic>> savedHazards() => [
-        for (final v in _box(_hazardMapBox).values)
-          if (v is Map) Map<dynamic, dynamic>.from(v),
-      ];
+    for (final v in _box(_hazardMapBox).values)
+      if (v is Map) Map<dynamic, dynamic>.from(v),
+  ];
 
   Future<void> putSavedHazard(String id, Map<String, dynamic> value) async {
     await _box(_hazardMapBox).put(id, value);
@@ -313,7 +333,19 @@ class LocalStore {
       language: LanguagePreference.fromStorage(prefs.getString(_languageKey)),
       wrongWayDemoMode: prefs.getBool(_wrongWayDemoKey) ?? false,
       wrongWayVideoTest: prefs.getBool(_wrongWayVideoTestKey) ?? false,
-      signDetection: prefs.getBool(_signDetectionKey) ?? false,
+      signDetection:
+          prefs.getBool(_signDetectionKey) ??
+          AppSettings.defaults.signDetection,
+      speedAlerts:
+          prefs.getBool(_speedAlertsKey) ?? AppSettings.defaults.speedAlerts,
+      roadType: RoadType.fromName(prefs.getString(_roadTypeKey)),
+      customSpeedLimitKph:
+          prefs.getInt(_customLimitKey) ??
+          AppSettings.defaults.customSpeedLimitKph,
+      speedToleranceKph:
+          prefs.getInt(_toleranceKey) ?? AppSettings.defaults.speedToleranceKph,
+      speedDemoMode:
+          prefs.getBool(_speedDemoKey) ?? AppSettings.defaults.speedDemoMode,
     );
   }
 
@@ -324,6 +356,11 @@ class LocalStore {
     await prefs.setBool(_hazardAlertsKey, settings.hazardAlerts);
     await prefs.setString(_languageKey, settings.language.name);
     await prefs.setBool(_wrongWayDemoKey, settings.wrongWayDemoMode);
+    await prefs.setBool(_speedAlertsKey, settings.speedAlerts);
+    await prefs.setString(_roadTypeKey, settings.roadType.name);
+    await prefs.setInt(_customLimitKey, settings.customSpeedLimitKph);
+    await prefs.setInt(_toleranceKey, settings.speedToleranceKph);
+    await prefs.setBool(_speedDemoKey, settings.speedDemoMode);
     await prefs.setBool(_wrongWayVideoTestKey, settings.wrongWayVideoTest);
     await prefs.setBool(_signDetectionKey, settings.signDetection);
   }

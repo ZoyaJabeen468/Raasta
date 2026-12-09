@@ -294,15 +294,23 @@ class TtsService {
   }
 
   /// Speaks an overspeed warning in the driver's preferred language.
+  /// [severe]: far over the limit, so the stronger "slow down now".
   Future<void> announceOverspeed(
     LanguagePreference language, {
     required int limitKph,
+    bool severe = false,
   }) async {
     await _ensure();
     await _tts.stop();
 
-    final en = 'Slow down. Speed limit is $limitKph kilometres per hour.';
-    final ur = 'رفتار کم کریں۔ رفتار کی حد $limitKph کلومیٹر فی گھنٹہ ہے۔';
+    final en = severe
+        ? 'Slow down now. You are far over the $limitKph kilometres per '
+              'hour limit.'
+        : 'Slow down. Speed limit is $limitKph kilometres per hour.';
+    final ur = severe
+        ? 'فوراً رفتار کم کریں۔ آپ $limitKph کلومیٹر فی گھنٹہ کی حد سے بہت '
+              'زیادہ تیز ہیں۔'
+        : 'رفتار کم کریں۔ رفتار کی حد $limitKph کلومیٹر فی گھنٹہ ہے۔';
 
     if (language == LanguagePreference.english) {
       await _setEnglish();

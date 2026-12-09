@@ -12,9 +12,6 @@ class SignDetection {
     required this.at,
     this.ocrText,
     this.ocrSpeedLimit,
-    this.ocrTitle,
-    this.ocrEnglish,
-    this.ocrUrdu,
   });
 
   final TrafficSign sign;
@@ -31,25 +28,14 @@ class SignDetection {
   /// Cleaned OCR text from the sign crop (uppercase). Null until OCR ran.
   final String? ocrText;
 
-  /// Speed limit read by OCR, when the board shows a number.
+  /// Speed limit read by OCR. Only set for [TrafficSign.isSpeedLimitCandidate].
   final int? ocrSpeedLimit;
-
-  /// Card / voice copy from OCR. Null until OCR ran.
-  final String? ocrTitle;
-  final String? ocrEnglish;
-  final String? ocrUrdu;
 
   /// True when [other] is the same confirmed sighting (e.g. an OCR update).
   bool sameSightingAs(SignDetection other) =>
       sign == other.sign && at == other.at;
 
-  SignDetection withOcr({
-    String? text,
-    int? speedLimit,
-    String? title,
-    String? english,
-    String? urdu,
-  }) => SignDetection(
+  SignDetection withOcr({String? text, int? speedLimit}) => SignDetection(
     sign: sign,
     confidence: confidence,
     left: left,
@@ -59,8 +45,5 @@ class SignDetection {
     at: at,
     ocrText: text,
     ocrSpeedLimit: speedLimit,
-    ocrTitle: title,
-    ocrEnglish: english,
-    ocrUrdu: urdu,
   );
 }

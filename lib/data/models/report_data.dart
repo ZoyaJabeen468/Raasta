@@ -127,6 +127,12 @@ class SpeedReport {
     required this.dayLabels,
     required this.fastestDay,
     required this.calmestPart,
+    this.signsRead = 0,
+    this.speedLimitsRead = 0,
+    this.signLimitWarnings = 0,
+    this.topSigns = const [],
+    this.secondsOverLimit = 0,
+    this.worstOverKph = 0,
   });
 
   final double avgSpeedKph;
@@ -136,6 +142,24 @@ class SpeedReport {
   final List<String> dayLabels;
   final String? fastestDay;
   final DayPart? calmestPart;
+
+  /// M3: road signs shown to the driver across all trips.
+  final int signsRead;
+
+  /// M3/M4: speed limits read from signs across all trips.
+  final int speedLimitsRead;
+
+  /// M4: overspeed events where the limit came from a sign.
+  final int signLimitWarnings;
+
+  /// Most frequent signs, most first (at most 5).
+  final List<MapEntry<String, int>> topSigns;
+
+  /// M4: total seconds spent over the limit across all trips.
+  final int secondsOverLimit;
+
+  /// M4: worst overspeed across all trips (km/h above the limit).
+  final double worstOverKph;
 
   bool get isEmpty => avgSpeedKph <= 0 && maxSpeedKph <= 0;
 }
@@ -214,6 +238,12 @@ class ReportBundle {
     var totalSpeedCount = 0;
     var maxSpeed = 0.0;
     var overspeed = 0;
+    var signsRead = 0;
+    var speedLimitsRead = 0;
+    var signLimitWarnings = 0;
+    var secondsOverLimit = 0;
+    var worstOverKph = 0.0;
+    final signTotals = <String, int>{};
 
     for (final trip in trips) {
       final day = DateTime(
@@ -240,6 +270,15 @@ class ReportBundle {
       }
       if (trip.maxSpeedKph > maxSpeed) maxSpeed = trip.maxSpeedKph;
       overspeed += trip.overspeedCount;
+      signsRead += trip.signCount;
+      speedLimitsRead += trip.speedLimitsRead;
+      signLimitWarnings += trip.signLimitWarnings;
+      secondsOverLimit += trip.secondsOverLimit;
+      if (trip.worstOverKph > worstOverKph) worstOverKph = trip.worstOverKph;
+      for (final entry in trip.signs.entries) {
+        if (entry.value <= 0) continue;
+        signTotals[entry.key] = (signTotals[entry.key] ?? 0) + entry.value;
+      }
 
       if (!day.isBefore(weekStart)) {
         weekTrips++;
@@ -333,6 +372,9 @@ class ReportBundle {
       }
     }
 
+    final rankedSigns = signTotals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
     final ranked = hazardTotals.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final hazardTotal = ranked.fold<int>(0, (sum, e) => sum + e.value);
@@ -386,6 +428,12 @@ class ReportBundle {
         dayLabels: dayLabels,
         fastestDay: fastestDay,
         calmestPart: calmestPart,
+        signsRead: signsRead,
+        speedLimitsRead: speedLimitsRead,
+        signLimitWarnings: signLimitWarnings,
+        topSigns: rankedSigns.take(5).toList(),
+        secondsOverLimit: secondsOverLimit,
+        worstOverKph: worstOverKph,
       ),
     );
   }

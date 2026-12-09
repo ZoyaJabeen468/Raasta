@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/report_data.dart';
 import '../../../widgets/app_card.dart';
 import '../../../widgets/raasta_nav_bar.dart';
@@ -100,6 +101,80 @@ class SpeedReportTab extends StatelessWidget {
                 value: '',
                 tint: AppColors.amber,
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SectionLabel('Road signs'),
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                icon: Icons.signpost_outlined,
+                value: '${report.signsRead}',
+                label: 'Signs read',
+                accent: AppColors.sky,
+                compact: true,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: StatTile(
+                icon: Icons.speed_outlined,
+                value: '${report.speedLimitsRead}',
+                label: 'Limits from signs',
+                accent: AppColors.amber,
+                compact: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          radius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            children: [
+              InsightRow(
+                icon: Icons.timer_outlined,
+                label: 'Time over the limit',
+                value: Format.duration(report.secondsOverLimit),
+                tint: report.secondsOverLimit == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              InsightRow(
+                icon: Icons.trending_up_rounded,
+                label: 'Worst overspeed',
+                value: report.worstOverKph <= 0
+                    ? '-'
+                    : '+${report.worstOverKph.round()} km/h',
+                tint: report.worstOverKph <= 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              InsightRow(
+                icon: Icons.rule_rounded,
+                label: 'Overspeed against a sign limit',
+                value: '${report.signLimitWarnings}',
+                tint: report.signLimitWarnings == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              if (report.topSigns.isEmpty)
+                InsightRow(
+                  icon: Icons.info_outline_rounded,
+                  label: 'Signs appear here after a drive with the camera on',
+                  value: '',
+                  tint: AppColors.sky,
+                ),
+              for (final entry in report.topSigns)
+                InsightRow(
+                  icon: Icons.signpost_outlined,
+                  label: entry.key,
+                  value: '${entry.value}',
+                  tint: AppColors.sky,
+                ),
             ],
           ),
         ),

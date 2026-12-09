@@ -83,14 +83,19 @@ class OcrGate {
   /// Returns true and marks the gate busy if OCR may run for [sign] now.
   bool tryBegin(TrafficSign sign, DateTime now) {
     if (_busy || !sign.wantsOcr) return false;
-    // One-class `sign` is every board, so a per-label gap would skip the
-    // next speed-limit disc after the first OCR.
-    if (sign != TrafficSign.genericSign) {
-      final last = _lastRunAt[sign];
-      if (last != null && now.difference(last) < perSignGap) return false;
-    }
+    final last = _lastRunAt[sign];
+    if (last != null && now.difference(last) < perSignGap) return false;
     _busy = true;
     _lastRunAt[sign] = now;
+    return true;
+  }
+
+  /// Whole-frame text scan (M3 scene OCR). Shares the one-job-at-a-time
+  /// lock with sign crops but has no per-sign gap; its own cadence is set
+  /// by the caller.
+  bool tryBeginScene() {
+    if (_busy) return false;
+    _busy = true;
     return true;
   }
 
@@ -99,5 +104,50 @@ class OcrGate {
   void reset() {
     _busy = false;
     _lastRunAt.clear();
+  }
+}
+
+/// Confirms text phrases read by OCR (no camera, no OCR plugin).
+///
+/// A phrase is confirmed when it is read [requiredHits] times within
+/// [window] and wasn't confirmed in the last [cooldown]. One scene scan
+/// gives one hit, so a shop board glimpsed once is never spoken; a crop of
+/// a detector-confirmed sign passes `weight: requiredHits` and confirms at
+/// once.
+class TextSignConfirmer {
+  TextSignConfirmer({
+    this.requiredHits = 2,
+    this.window = const Duration(seconds: 12),
+    this.cooldown = const Duration(seconds: 30),
+  });
+
+  final int requiredHits;
+  final Duration window;
+  final Duration cooldown;
+
+  final Map<String, List<DateTime>> _hits = {};
+  final Map<String, DateTime> _lastConfirmedAt = {};
+
+  /// Records a read of [key] (a phrase id or `limit_60`). Returns true when
+  /// this read confirms it.
+  bool add(String key, DateTime now, {int weight = 1}) {
+    final last = _lastConfirmedAt[key];
+    if (last != null && now.difference(last) < cooldown) return false;
+
+    final hits = _hits.putIfAbsent(key, () => <DateTime>[]);
+    hits.removeWhere((t) => now.difference(t) > window);
+    for (var i = 0; i < weight; i++) {
+      hits.add(now);
+    }
+    if (hits.length < requiredHits) return false;
+
+    hits.clear();
+    _lastConfirmedAt[key] = now;
+    return true;
+  }
+
+  void reset() {
+    _hits.clear();
+    _lastConfirmedAt.clear();
   }
 }

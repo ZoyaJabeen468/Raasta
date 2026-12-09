@@ -5,14 +5,45 @@ import '../../../../data/services/sign_detector.dart';
 
 /// Compact chip for the latest confirmed traffic sign (M3).
 /// Fades in/out as [sign] changes; pass null to hide.
+///
+/// [textSign] is English sign text read by OCR ("SCHOOL AHEAD"); it is
+/// shown when no model [sign] is.
 class DriveSignCard extends StatelessWidget {
-  const DriveSignCard({super.key, required this.sign});
+  const DriveSignCard({super.key, required this.sign, this.textSign});
 
   final SignDetection? sign;
+  final TextSignReading? textSign;
 
   @override
   Widget build(BuildContext context) {
     final s = sign;
+    final t = textSign;
+    final Widget child;
+    if (s != null) {
+      final limit = s.ocrSpeedLimit;
+      final ocr = s.ocrText;
+      // Keyed by sighting so an OCR update refreshes in place.
+      child = _SignChip(
+        key: ValueKey(('sign', s.sign, s.at)),
+        label: 'ROAD SIGN',
+        title: limit != null ? 'Limit $limit' : s.sign.title,
+        subtitle: ocr == null || ocr.isEmpty || ocr == '$limit' ? null : ocr,
+        icon: s.sign.icon,
+        tint: s.sign.color,
+      );
+    } else if (t != null) {
+      final title = t.title;
+      child = _SignChip(
+        key: ValueKey(('text', t.at)),
+        label: 'SIGN TEXT',
+        title: title,
+        subtitle: t.text == title.toUpperCase() ? null : '"${t.text}"',
+        icon: t.icon,
+        tint: t.color,
+      );
+    } else {
+      child = const SizedBox.shrink(key: ValueKey('no_sign'));
+    }
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOutCubic,
@@ -24,28 +55,30 @@ class DriveSignCard extends StatelessWidget {
           child: child,
         ),
       ),
-      child: s == null
-          ? const SizedBox.shrink(key: ValueKey('no_sign'))
-          // Keyed by sighting so an OCR update refreshes in place.
-          : _SignChip(key: ValueKey((s.sign, s.at)), detection: s),
+      child: child,
     );
   }
 }
 
 class _SignChip extends StatelessWidget {
-  const _SignChip({super.key, required this.detection});
+  const _SignChip({
+    super.key,
+    required this.label,
+    required this.title,
+    required this.icon,
+    required this.tint,
+    this.subtitle,
+  });
 
-  final SignDetection detection;
+  final String label;
+  final String title;
+  final String? subtitle;
+  final IconData icon;
+  final Color tint;
 
   @override
   Widget build(BuildContext context) {
-    final sign = detection.sign;
-    final tint = sign.color;
-    final limit = detection.ocrSpeedLimit;
-    final title = detection.ocrTitle ??
-        (limit != null ? 'Limit $limit' : sign.title);
-    final ocr = detection.ocrText;
-    final ocrLine = ocr == null || ocr.isEmpty || ocr == '$limit' ? null : ocr;
+    final ocrLine = subtitle;
 
     return Semantics(
       liveRegion: true,
@@ -67,7 +100,7 @@ class _SignChip extends StatelessWidget {
                 color: tint.withValues(alpha: 0.25),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(sign.icon, color: Colors.white, size: 22),
+              child: Icon(icon, color: Colors.white, size: 22),
             ),
             const SizedBox(width: 10),
             ConstrainedBox(
@@ -77,7 +110,7 @@ class _SignChip extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ROAD SIGN',
+                    label,
                     style: GoogleFonts.dmSans(
                       color: tint,
                       fontSize: 10,
