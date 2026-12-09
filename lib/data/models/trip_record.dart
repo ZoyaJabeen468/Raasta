@@ -175,6 +175,9 @@ class TripRecord {
       (map['signs'] as Map?) ?? const {},
     );
     final rawWarnings = (map['speedWarnings'] as List?) ?? const [];
+    final overspeed = (map['overspeedSeconds'] as num?)?.toInt() ?? 0;
+    final overLimit = (map['secondsOverLimit'] as num?)?.toInt() ?? 0;
+    final timeOverLimit = overspeed > overLimit ? overspeed : overLimit;
     return TripRecord(
       id: map['id'] as String? ?? '',
       startedAt:
@@ -184,7 +187,11 @@ class TripRecord {
       distanceMeters: (map['distanceMeters'] as num?)?.toDouble() ?? 0,
       maxSpeedKph: (map['maxSpeedKph'] as num?)?.toDouble() ?? 0,
       overspeedCount: (map['overspeedCount'] as num?)?.toInt() ?? 0,
-      overspeedSeconds: (map['overspeedSeconds'] as num?)?.toInt() ?? 0,
+      // Trips saved before the M3/M4 merge have only one of the two
+      // time-over-limit fields (Zoya's `overspeedSeconds` or Amna's
+      // `secondsOverLimit`). Both hold the same value, so each falls back
+      // to the other (the larger one wins; they are equal when both exist).
+      overspeedSeconds: timeOverLimit,
       hazards: {
         for (final entry in raw.entries)
           HazardType.fromName(entry.key as String?):
@@ -200,7 +207,7 @@ class TripRecord {
         for (final w in rawWarnings)
           if (w is Map) SpeedWarning.fromMap(w),
       ],
-      secondsOverLimit: (map['secondsOverLimit'] as num?)?.toInt() ?? 0,
+      secondsOverLimit: timeOverLimit,
     );
   }
 }
