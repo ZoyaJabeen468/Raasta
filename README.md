@@ -6,7 +6,7 @@ RAASTA is a Flutter Android app. The phone's rear camera, GPS and voice alerts (
 
 Final Year Project, COMSATS University Islamabad (2023–2027). Supervisor: Ma'am Nusrat Shaheen.
 
-**Download:** the final APK is on the [v1.0.0 release](https://github.com/ZoyaJabeen468/Raasta/releases/tag/v1.0.0) (`RAASTA-v1.0.0-arm64.apk`, for 64-bit Android phones). Open it on the phone and allow installing from this source when asked.
+**Download:** the final APK is on the [latest release](https://github.com/ZoyaJabeen468/Raasta/releases/latest) (`RAASTA-v1.0.1-arm64.apk`, for 64-bit Android phones). Open it on the phone and allow installing from this source when asked.
 
 ## Modules
 
@@ -108,7 +108,7 @@ Do **not** commit API keys, datasets or training outputs. Weights and datasets l
 | `feature/zoya-final` | Zoya's final work on M2, M5, M6, M7 and cloud backup |
 | `feature/amna-*` | Amna's work on M3 and M4 (`feature/amna-m4-speed` is her final branch) |
 
-Milestone tags: `m6-wrong-way`, `model-pass6`, `model-pass7`, `model-pass8`, and `v1.0.0` (final build for the evaluation, with the APK on the release page).
+Milestone tags: `m6-wrong-way`, `model-pass6`, `model-pass7`, `model-pass8`, `v1.0.0` (first final build) and `v1.0.1` (final build for the evaluation, with the Speed report fix); each has its APK on the release page.
 
 Commit messages name the module, e.g. `feat(m6): ...`, `fix(m5): ...`.
 
