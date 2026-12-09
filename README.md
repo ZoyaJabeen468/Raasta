@@ -20,7 +20,14 @@ Final Year Project, COMSATS University Islamabad (2023–2027). Supervisor: Ma'a
 | M6 | Wrong-way driving: camera sees vehicle fronts/rears + GPS, 60 s confirm | Zoya | Done |
 | M7 | Trip summary, safety score, dashboard and reports | Zoya | Done |
 
-Features are frozen as of 2026-12-04. See [`docs/FYP_WORK_PLAN.md`](docs/FYP_WORK_PLAN.md) for the full split and known limitations.
+Features are frozen as of 2026-12-04.
+
+**Known limitations**
+
+- Detection runs at about 1 frame per second on a mid-range phone (two YOLOv8n models share the processor); the camera preview stays smooth, and GPS hazard memory warns about saved potholes on later drives.
+- Wrong-way warning (M6) works on clear daytime traffic but missed unfamiliar car fronts at dusk.
+- Urdu sign text is read well only at close range (Tesseract is built for printed documents).
+- Hazard memory and overspeed were tested on a simulated GPS route; a check on a real road is still recommended.
 
 ## Hazard model (M2, M5, M6)
 

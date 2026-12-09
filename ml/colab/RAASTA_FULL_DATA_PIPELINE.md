@@ -220,7 +220,6 @@ E:\Android\projects\raasta_app\assets\models\raasta_m2_m5.tflite
 | Boost person/animals (you did this) | `RAASTA_FINETUNE_PERSON_ANIMALS.ipynb` |
 | Night + more data (next) | Same fine-tune notebook + BDD/ExDark cells |
 | Written steps for person/animals | `RAASTA_FINETUNE_PERSON_ANIMALS.md` |
-| Dataset theory / sizes | `docs/DATASET_PLAN_M2_M5.md` |
 
 ---
 
