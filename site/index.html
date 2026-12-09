@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAASTA – road hazard warnings for drivers in Pakistan</title>
+<meta name="description" content="RAASTA is a free Android app that uses the phone camera and on-device AI to warn drivers about potholes, people and animals, traffic signs, speeding and wrong-way driving, in English and Urdu.">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<style>
+  :root {
+    --forest: #062E2B; --teal-deep: #0B5E57; --teal: #129188; --teal-bright: #1AA89E;
+    --mint: #9AF0E0; --teal-soft: #E6F5F3; --ink: #12171C; --slate: #5B6570;
+    --mist: #F5F7F8; --fog: #E3E8EC; --alert: #D64545;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--ink); background: var(--mist);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.55; font-size: 17px;
+  }
+  a { color: var(--teal-deep); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 22px; }
+
+  /* Top bar */
+  header.bar { position: sticky; top: 0; z-index: 10; background: rgba(6,46,43,.92); backdrop-filter: blur(8px); }
+  header.bar .wrap { display: flex; align-items: center; justify-content: space-between; height: 62px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-weight: 700; letter-spacing: .16em; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; }
+  nav a { color: #d6efeb; text-decoration: none; margin-left: 22px; font-size: 15px; }
+  nav a:hover { color: #fff; }
+
+  /* Hero */
+  .hero { background: radial-gradient(1200px 500px at 80% -10%, #0E6E66 0%, var(--forest) 60%); color: #fff; padding: 64px 0 72px; }
+  .hero .wrap { display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items: center; }
+  .hero h1 { font-size: 46px; line-height: 1.1; margin: 0 0 16px; letter-spacing: -.01em; }
+  .hero h1 span { color: var(--mint); }
+  .hero p.lead { font-size: 19px; color: #cfe9e5; margin: 0 0 28px; max-width: 34em; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; background: var(--mint); color: var(--forest);
+         font-weight: 700; padding: 15px 26px; border-radius: 999px; text-decoration: none; font-size: 17px; }
+  .btn:hover { background: #b6f6ea; }
+  .btn.ghost { background: transparent; color: #fff; border: 1.5px solid rgba(255,255,255,.45); margin-left: 10px; }
+  .btn.ghost:hover { background: rgba(255,255,255,.08); }
+  .meta { margin-top: 16px; font-size: 14px; color: #a9d3cd; }
+  .phones { display: flex; justify-content: center; gap: 16px; }
+  .phones img { width: 46%; max-width: 230px; border-radius: 22px; border: 6px solid #0c1b1a; box-shadow: 0 24px 50px rgba(0,0,0,.45); }
+  .phones img:last-child { margin-top: 48px; }
+
+  section { padding: 64px 0; }
+
+  /* Facts strip */
+  .facts { background: #fff; border-bottom: 1px solid var(--fog); }
+  .facts .wrap { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; padding-top: 24px; padding-bottom: 24px; text-align: center; }
+  .facts b { display: block; font-size: 28px; color: var(--teal-deep); line-height: 1.2; }
+  .facts span { font-size: 14px; color: var(--slate); }
+
+  /* All hazards */
+  .hz { display: grid; grid-template-columns: 300px 1fr; gap: 48px; align-items: center; }
+  .hz img { width: 100%; border-radius: 22px; border: 6px solid #0c1b1a; box-shadow: 0 18px 40px rgba(6,46,43,.25); display: block; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 22px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; background: #fff; border: 1px solid var(--fog); border-radius: 999px;
+          padding: 8px 14px; font-size: 15px; font-weight: 600; }
+  .chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .group { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--slate); margin: 0 0 4px; }
+  h2 { font-size: 32px; margin: 0 0 10px; }
+  .sub { color: var(--slate); margin: 0 0 32px; max-width: 46em; }
+
+  /* Modules */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  .card { background: #fff; border: 1px solid var(--fog); border-radius: 16px; padding: 20px; }
+  .card .tag { display: inline-block; font-size: 13px; font-weight: 700; color: var(--teal-deep); background: var(--teal-soft);
+               padding: 3px 10px; border-radius: 999px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--slate); font-size: 15.5px; }
+
+  /* Screens */
+  .screens { background: #fff; border-top: 1px solid var(--fog); border-bottom: 1px solid var(--fog); }
+  .shots { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; }
+  @media (max-width: 980px) { .shots { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 560px) { .shots { grid-template-columns: repeat(2, 1fr); } }
+  figure { margin: 0; }
+  figure img { width: 100%; border-radius: 16px; border: 1px solid var(--fog); display: block; }
+  figcaption { font-size: 14.5px; color: var(--slate); margin-top: 8px; }
+  figcaption b { color: var(--ink); }
+  .note { font-size: 14px; color: var(--slate); margin-top: 22px; }
+
+  /* How it works */
+  .how { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+  .how .card h3 { font-size: 17px; }
+
+  /* Install */
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; max-width: 760px; }
+  ol.steps li { counter-increment: s; background: #fff; border: 1px solid var(--fog); border-radius: 14px; padding: 14px 18px 14px 62px; position: relative; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 16px; top: 12px; width: 32px; height: 32px; border-radius: 50%;
+                        background: var(--teal); color: #fff; font-weight: 700; display: grid; place-items: center; }
+  .callout { background: var(--teal-soft); border-radius: 14px; padding: 14px 18px; margin-top: 18px; max-width: 760px; font-size: 15.5px; }
+
+  ul.limits { margin: 0; padding-left: 20px; color: var(--slate); max-width: 760px; }
+  ul.limits li { margin-bottom: 6px; }
+
+  footer { background: var(--forest); color: #bfdcd7; padding: 36px 0; font-size: 15px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 20px; justify-content: space-between; }
+  footer a { color: var(--mint); }
+
+  @media (max-width: 820px) {
+    .hz { grid-template-columns: 1fr; gap: 28px; }
+    .hz img { max-width: 280px; margin: 0 auto; }
+    .facts .wrap { grid-template-columns: repeat(2, 1fr); row-gap: 18px; }
+    .hero .wrap { grid-template-columns: 1fr; }
+    .hero h1 { font-size: 36px; }
+    nav { display: none; }
+    .btn.ghost { margin: 12px 0 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="img/icon.png" alt="">RAASTA</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#hazards">Hazards</a>
+      <a href="#screens">Screens</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/ZoyaJabeen468/Raasta">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Road hazard warnings for drivers in <span>Pakistan</span></h1>
+      <p class="lead">RAASTA turns your phone into a co-driver. Its camera and on-device AI spot potholes, people and animals, traffic signs, speeding and wrong-way traffic, and warn you by voice in English or Urdu, even without internet.</p>
+      <a class="btn" href="https://github.com/ZoyaJabeen468/Raasta/releases/latest">&#11015; Download for Android</a>
+      <a class="btn ghost" href="#install">How to install</a>
+      <div class="meta">Free · Android, 64-bit phones · Latest version on GitHub Releases</div>
+    </div>
+    <div class="phones">
+      <img src="img/pothole.jpg" alt="Drive screen warning about a pothole ahead">
+      <img src="img/cows.jpg" alt="Drive screen warning about cows on the road">
+    </div>
+  </div>
+</div>
+
+<div class="facts">
+  <div class="wrap">
+    <div><b>7</b><span>modules on one Drive screen</span></div>
+    <div><b>11</b><span>road hazard types</span></div>
+    <div><b>24</b><span>traffic sign types</span></div>
+    <div><b>2</b><span>languages: English and Urdu</span></div>
+    <div><b>Offline</b><span>detection, no internet needed</span></div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>What RAASTA does</h2>
+    <p class="sub">Seven modules work together on one Drive screen. Detection runs on the phone, so the camera images never leave your device.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">M1</span><h3>Account and backup</h3><p>Sign in with email or Google. Your trips are saved on the phone and backed up to your own cloud account, so they come back after a reinstall.</p></div>
+      <div class="card"><span class="tag">M2</span><h3>Road damage</h3><p>Warns about potholes, cracks and speed bumps, and remembers confirmed ones by GPS to warn you 30–200 m ahead on later drives.</p></div>
+      <div class="card"><span class="tag">M3</span><h3>Traffic signs</h3><p>Recognises 24 kinds of road signs and reads English and Urdu sign text, then says what the sign means.</p></div>
+      <div class="card"><span class="tag">M4</span><h3>Speed monitoring</h3><p>Shows your GPS speed and the limit, takes the limit from speed signs, and warns only for real speeding, with a smart cooldown.</p></div>
+      <div class="card"><span class="tag">M5</span><h3>People and animals</h3><p>Warns about pedestrians and seven kinds of animals on the road, without calling motorbike riders pedestrians.</p></div>
+      <div class="card"><span class="tag">M6</span><h3>Wrong-way warning</h3><p>If vehicles keep coming toward you for 60 seconds, a full-screen warning, vibration and voice tell you to turn around safely.</p></div>
+      <div class="card"><span class="tag">M7</span><h3>Trip score and reports</h3><p>Every drive gets a safety score. Weekly and monthly reports, tiers and achievements help you drive better over time.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="hazards">
+  <div class="wrap hz">
+    <img src="img/hazards-report.jpg" alt="Reports, Hazards tab: counts for person, pothole, cow, animal, crack and speed bump">
+    <div>
+      <h2>Every hazard, warned and counted</h2>
+      <p class="sub">RAASTA warns you about each of these on the road, then counts them in your trip history. The Hazards report shows what you met most, how many per trip, and the riskiest time of day.</p>
+      <p class="group">Road damage</p>
+      <div class="chips"><span class="chip"><i style="background:#D64545"></i>Pothole</span><span class="chip"><i style="background:#D64545"></i>Crack</span><span class="chip"><i style="background:#D64545"></i>Speed bump</span></div>
+      <p class="group">People and animals</p>
+      <div class="chips"><span class="chip"><i style="background:#2F6FD6"></i>Person</span><span class="chip"><i style="background:#2F6FD6"></i>Crowd</span><span class="chip"><i style="background:#8A5A44"></i>Cow</span><span class="chip"><i style="background:#8A5A44"></i>Buffalo</span><span class="chip"><i style="background:#8A5A44"></i>Dog</span><span class="chip"><i style="background:#8A5A44"></i>Cat</span><span class="chip"><i style="background:#8A5A44"></i>Horse</span><span class="chip"><i style="background:#8A5A44"></i>Donkey</span><span class="chip"><i style="background:#8A5A44"></i>Goat</span></div>
+      <p class="group">Signs, speed and direction</p>
+      <div class="chips"><span class="chip"><i style="background:#129188"></i>Traffic signs</span><span class="chip"><i style="background:#129188"></i>Speeding</span><span class="chip"><i style="background:#129188"></i>Wrong-way traffic</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="screens" class="screens">
+  <div class="wrap">
+    <h2>On the phone</h2>
+    <p class="sub">Real screenshots from the app.</p>
+    <div class="shots">
+      <figure><img src="img/pothole.jpg" alt="Pothole warning"><figcaption><b>Pothole ahead.</b> Card and voice warning; saved to hazard memory.</figcaption></figure>
+      <figure><img src="img/cows.jpg" alt="Cows on the road warning"><figcaption><b>Animals on the road.</b> "Watch out! 2 cows on the road close ahead."</figcaption></figure>
+      <figure><img src="img/person.jpg" alt="Crowd ahead warning"><figcaption><b>People ahead.</b> Crowd warning in busy traffic.</figcaption></figure>
+      <figure><img src="img/wrong-way.jpg" alt="Wrong-way warning"><figcaption><b>Wrong way.</b> Full-screen warning in English and Urdu.</figcaption></figure>
+      <figure><img src="img/summary.jpg" alt="Trip summary"><figcaption><b>Trip summary.</b> Score, distance, hazards and speeding.</figcaption></figure>
+      <figure><img src="img/dashboard.jpg" alt="Dashboard"><figcaption><b>Dashboard.</b> Your week at a glance.</figcaption></figure>
+    </div>
+    <p class="note">The drive screenshots were taken during testing with road videos played in front of the phone camera, so the speed shown is the app's simulated test speed.</p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="sub">Built with Flutter for Android.</p>
+    <div class="how">
+      <div class="card"><h3>On-device AI</h3><p>Two YOLOv8n models run on the phone with TensorFlow Lite: one for 21 kinds of road hazards and vehicles, one for 24 kinds of traffic signs.</p></div>
+      <div class="card"><h3>Sign text</h3><p>English sign text is read with Google ML Kit and Urdu sign text with Tesseract, then matched to known road-sign phrases.</p></div>
+      <div class="card"><h3>GPS</h3><p>Filtered GPS speed and heading drive speed warnings, trip distance, hazard memory and the wrong-way check.</p></div>
+      <div class="card"><h3>Works offline</h3><p>Detection, alerts and trip saving need no internet. Trips are backed up to Firebase Firestore when you are online.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="screens">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="sub">RAASTA is not on the Play Store. Install it from the APK file on GitHub.</p>
+    <ol class="steps">
+      <li>On your Android phone, open the <a href="https://github.com/ZoyaJabeen468/Raasta/releases/latest">latest release</a> and tap the <b>RAASTA-…-arm64.apk</b> file under Assets.</li>
+      <li>Open the downloaded file. If Android asks, allow your browser or Files app to install unknown apps.</li>
+      <li>Open RAASTA, sign up or sign in, and allow camera and location.</li>
+      <li>Mount the phone so the rear camera faces the road, turn on Location, and tap <b>Start drive</b>.</li>
+    </ol>
+    <div class="callout">For 64-bit Android phones. The APK is signed for testing, not by the Play Store, so Android may show a warning before installing.</div>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <h2>Good to know</h2>
+    <ul class="limits">
+      <li>Detection runs about once per second on a mid-range phone; the camera preview stays smooth.</li>
+      <li>The wrong-way warning works best in daylight.</li>
+      <li>Urdu sign text is read best on close, clear boards.</li>
+      <li>RAASTA helps you notice hazards; it does not replace careful driving.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>RAASTA</b> · Final Year Project, COMSATS University Islamabad, 2026<br>
+      Zoya Jabeen and Amna Ahmad · Supervisor: Ma'am Nusrat Shaheen</div>
+    <div><a href="https://github.com/ZoyaJabeen468/Raasta">Source code on GitHub</a><br>
+      <a href="https://github.com/ZoyaJabeen468/Raasta/releases/latest">Download the APK</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

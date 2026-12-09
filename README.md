@@ -8,6 +8,8 @@ Final Year Project, COMSATS University Islamabad (2023–2027). Supervisor: Ma'a
 
 **Download:** the final APK is on the [latest release](https://github.com/ZoyaJabeen468/Raasta/releases/latest) (`RAASTA-v1.0.1-arm64.apk`, for 64-bit Android phones). Open it on the phone and allow installing from this source when asked.
 
+**Website:** [zoyajabeen468.github.io/Raasta](https://zoyajabeen468.github.io/Raasta/), the app's download page (source in [`site/`](site/)).
+
 ## Modules
 
 | Module | What it does | Owner | Status |
