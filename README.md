@@ -12,8 +12,8 @@ Final Year Project, COMSATS University Islamabad (2023–2027). Supervisor: Ma'a
 |--------|--------------|-------|--------|
 | M1 | Accounts, onboarding, profile, cloud backup and restore (Firestore) | Shared | Done |
 | M2 | Road damage: pothole, crack, speed bump | Zoya | Done |
-| M3 | Traffic signs + English OCR (ML Kit), spoken alerts | Amna | Done |
-| M4 | Speed HUD and overspeed alerts, live limit from speed-limit signs | Amna | Done |
+| M3 | Traffic signs (24-class model), English sign text (ML Kit) and Urdu sign text (Tesseract), spoken alerts | Amna | Done |
+| M4 | GPS speed filter, smart overspeed alerts with cooldown, live limit from speed-limit signs | Amna | Done |
 | M5 | Pedestrians and animals (7 kinds), rider rule | Zoya | Done |
 | M6 | Wrong-way driving: camera sees vehicle fronts/rears + GPS, 60 s confirm | Zoya | Done |
 | M7 | Trip summary, safety score, dashboard and reports | Zoya | Done |
@@ -59,7 +59,7 @@ Before a demo or release build, check **Settings → M6 · Wrong-way (demo)**: *
 flutter test
 ```
 
-The tests run on the computer (no phone needed) and cover the trip score, detection rules, rider rule, wrong-way logic, cloud backup and sign reading.
+The tests run on the computer (no phone needed): 287 tests in 23 files. They cover the trip score, detection rules, rider rule, wrong-way logic, cloud backup, sign reading (English and Urdu) and speed monitoring.
 
 ## ML training
 
@@ -73,9 +73,10 @@ Do **not** commit API keys, datasets or training outputs. Weights and datasets l
 
 | Name | What it is |
 |------|------------|
-| `main` | Demo-ready app |
+| `main` | Final app with all modules (both members' work merged from `release/final`) |
+| `release/final` | Merge of `feature/zoya-final` and `feature/amna-m4-speed` |
 | `feature/zoya-final` | Zoya's final work on M2, M5, M6, M7 and cloud backup |
-| `feature/amna-*` | Amna's work on M3 and M4 |
+| `feature/amna-*` | Amna's work on M3 and M4 (`feature/amna-m4-speed` is her final branch) |
 
 Milestone tags: `m6-wrong-way`, `model-pass6`, `model-pass7`, `model-pass8`.
 
