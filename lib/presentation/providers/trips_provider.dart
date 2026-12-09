@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import '../../data/models/hazard_type.dart';
 import '../../data/models/report_data.dart';
 import '../../data/models/trip_record.dart';
 import '../../data/models/trip_stats.dart';
+import '../../data/services/cloud_sync.dart';
 
 /// Loads the signed-in driver's trip history and derived statistics.
 class TripsProvider extends ChangeNotifier {
@@ -56,6 +58,8 @@ class TripsProvider extends ChangeNotifier {
     if (userId == null) return;
     await _store.saveTrip(userId, trip);
     await refresh();
+    // Backed up now if online; otherwise it stays queued.
+    unawaited(CloudSync.instance.push(userId));
   }
 
   Future<void> remove(String tripId) async {

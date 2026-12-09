@@ -30,6 +30,7 @@ class ActivityItem {
     required this.at,
     required this.icon,
     required this.tint,
+    this.emoji,
   });
 
   final ActivityKind kind;
@@ -37,6 +38,9 @@ class ActivityItem {
   final String subtitle;
   final DateTime at;
   final IconData icon;
+
+  /// Animal emoji to show instead of [icon] (cow, goat…).
+  final String? emoji;
   final Color tint;
 
   /// Builds the feed newest-first from trip history.
@@ -67,6 +71,7 @@ class ActivityItem {
                 .join('   '),
             at: trip.startedAt.add(const Duration(seconds: 1)),
             icon: top.first.key.icon,
+            emoji: top.first.key.emoji,
             tint: top.first.key.color,
           ),
         );
@@ -81,6 +86,26 @@ class ActivityItem {
             at: trip.startedAt.add(const Duration(seconds: 2)),
             icon: Icons.speed_rounded,
             tint: AppColors.alert,
+          ),
+        );
+      }
+
+      if (trip.signCount > 0) {
+        final topSigns = trip.signs.entries.where((e) => e.value > 0).toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        items.add(
+          ActivityItem(
+            kind: ActivityKind.hazard,
+            title:
+                '${trip.signCount} road '
+                '${trip.signCount == 1 ? 'sign' : 'signs'} read',
+            subtitle: topSigns
+                .take(3)
+                .map((e) => '${e.key} · ${e.value}')
+                .join('   '),
+            at: trip.startedAt.add(const Duration(milliseconds: 2500)),
+            icon: Icons.signpost_outlined,
+            tint: AppColors.sky,
           ),
         );
       }

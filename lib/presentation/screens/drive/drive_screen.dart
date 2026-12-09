@@ -6,11 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/speed/speed_limit_tracker.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../data/models/hazard_type.dart';
 import '../../../data/models/trip_record.dart';
 import '../../../data/services/camera_yolo_detector.dart';
-import '../../../data/services/wrong_way_service.dart';
+import '../../../data/services/cloud_sync.dart';
+import '../../../data/services/traffic_flow_estimator.dart';
 import '../../providers/drive_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/trips_provider.dart';
@@ -20,6 +21,7 @@ import 'widgets/drive_hud.dart';
 import 'widgets/drive_sign_card.dart';
 import 'widgets/drive_viewfinder.dart';
 import 'widgets/trip_summary_sheet.dart';
+import 'widgets/wrong_way_overlay.dart';
 
 /// Live drive: camera viewfinder, GPS HUD, spoken hazard / speed alerts.
 class DriveScreen extends StatefulWidget {
@@ -60,6 +62,8 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    // No cloud uploads while driving; the saved trip goes up afterwards.
+    CloudSync.instance.driveActive = true;
     WidgetsBinding.instance.addObserver(this);
     widget.detector.addListener(_onDetectorTick);
     // Vertical mount (most car holders). Full-bleed camera still covers the road.
@@ -88,6 +92,9 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
       voiceEnabled: settings.voiceAlerts,
       hazardAlerts: settings.hazardAlerts,
       wrongWayDemoMode: settings.wrongWayDemoMode,
+      wrongWayVideoTest: settings.wrongWayVideoTest,
+      signDetection: settings.signDetection,
+      speedConfig: settings.speedConfig,
     );
     _drive = drive..addListener(_onDriveChanged);
     await drive.start();
@@ -137,14 +144,13 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    CloudSync.instance.driveActive = false;
     WidgetsBinding.instance.removeObserver(this);
     widget.detector.removeListener(_onDetectorTick);
     _alertTimer?.cancel();
     _drive?.removeListener(_onDriveChanged);
     // Rest of app stays portrait.
-    SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-    ]);
+    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
     super.dispose();
   }
 
@@ -184,21 +190,19 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
     final rootNavigator = Navigator.of(context);
     final trips = context.read<TripsProvider>();
 
-    await showModalBottomSheet<void>(
+    final choice = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetContext) => TripSummarySheet(
-        trip: trip,
-        onSave: () async {
-          await trips.add(trip);
-          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
-        },
-      ),
+      builder: (_) => TripSummarySheet(trip: trip),
     );
+
+    // M7: only a confirmed Discard (false) drops the trip. Save (true) and
+    // swipe-down / Back (null) both keep it.
+    if (choice != false) await trips.add(trip);
 
     if (mounted) rootNavigator.pop();
   }
@@ -240,6 +244,7 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                           paused: drive.isPaused,
                           arming: drive.isArming,
                           usingAi: drive.usingRealtimeModel,
+                          onStartNow: drive.forceStartTrip,
                         ),
                       ],
                     ),
@@ -256,6 +261,11 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                       hazardCount: drive.hazardCount,
                       usingGps: drive.usingGps,
                       arming: drive.isArming,
+                      limitFromSign:
+                          drive.speedLimitSource == SpeedLimitSource.sign,
+                      gpsWeak: drive.gpsWeak,
+                      speedDemo: drive.speedDemoMode,
+                      overspeedSeconds: drive.overspeedSeconds,
                     ),
                   ),
                   Expanded(
@@ -267,21 +277,30 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                             detector: widget.detector,
                           ),
                         ),
+                        // The alert sits at the top, over the sky band the
+                        // AI does not scan, so it never hides the road where
+                        // hazards appear (phone video test, 2026-12-01).
                         Align(
                           alignment: Alignment.topCenter,
                           child: Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: DriveSignCard(sign: drive.visibleSign),
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                DriveSignCard(
+                                  sign: drive.visibleSign,
+                                  textSign: drive.visibleTextSign,
+                                ),
+                                const SizedBox(height: 8),
+                                DriveAlertToast(
+                                  alert: drive.activeAlert,
+                                  onDismiss: drive.dismissActiveAlert,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                    child: DriveAlertToast(
-                      alert: drive.activeAlert,
-                      onDismiss: drive.dismissActiveAlert,
                     ),
                   ),
                   Padding(
@@ -295,6 +314,14 @@ class _DriveViewState extends State<_DriveView> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
+              ),
+            ),
+            Positioned.fill(
+              child: WrongWayOverlay(
+                active: drive.wrongWayActive,
+                acknowledged: drive.wrongWayAcknowledged,
+                demo: drive.wrongWayDemoMode,
+                onAcknowledge: drive.acknowledgeWrongWay,
               ),
             ),
           ],
@@ -319,12 +346,15 @@ class _DriveCenterChips extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (drive.wrongWayConfirmSeconds != null &&
-                drive.activeAlert?.event?.type != HazardType.wrongWay) ...[
+            if (drive.wrongWaySecondsLeft != null && !drive.wrongWayActive) ...[
               _WrongWayProgressChip(
-                seconds: drive.wrongWayConfirmSeconds!,
+                seconds: drive.wrongWaySecondsLeft!,
                 demo: drive.wrongWayDemoMode,
               ),
+            ] else if (drive.wrongWayVideoTest &&
+                !drive.wrongWayDemoMode &&
+                !drive.wrongWayActive) ...[
+              _WrongWayFlowChip(reading: drive.trafficFlow),
             ],
             if (kDebugMode &&
                 drive.usingRealtimeModel &&
@@ -336,6 +366,14 @@ class _DriveCenterChips extends StatelessWidget {
                 info: detector.debugInfo,
               ),
             ],
+            if (kDebugMode && drive.signDetectionEnabled) ...[
+              const SizedBox(height: 8),
+              _AiDebugChip(
+                label: drive.signDebugLabel,
+                score: drive.signDebugPeak,
+                info: 'sign peak',
+              ),
+            ],
           ],
         ),
       ),
@@ -343,21 +381,50 @@ class _DriveCenterChips extends StatelessWidget {
   }
 }
 
+/// Video test only: what the camera flow check sees right now.
+class _WrongWayFlowChip extends StatelessWidget {
+  const _WrongWayFlowChip({required this.reading});
+
+  final TrafficFlowReading reading;
+
+  @override
+  Widget build(BuildContext context) {
+    final verdict = switch (reading.flow) {
+      TrafficFlow.againstUs => 'against you',
+      TrafficFlow.withUs => 'with you',
+      TrafficFlow.unknown => 'not sure yet',
+    };
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xCC12171C),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Text(
+        'Video test · facing you ${reading.againstVehicles} · '
+        'your way ${reading.withVehicles} · $verdict',
+        style: GoogleFonts.dmSans(
+          color: Colors.white,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
 class _WrongWayProgressChip extends StatelessWidget {
-  const _WrongWayProgressChip({
-    required this.seconds,
-    required this.demo,
-  });
+  const _WrongWayProgressChip({required this.seconds, required this.demo});
 
   final int seconds;
   final bool demo;
 
   @override
   Widget build(BuildContext context) {
-    final need = demo
-        ? WrongWayService.demoConfirmFor.inSeconds
-        : WrongWayService.confirmFor.inSeconds;
-    final left = (need - seconds).clamp(0, need);
+    // [seconds] already includes any cooldown, so it never sticks at 0 s.
+    final left = seconds;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -368,14 +435,17 @@ class _WrongWayProgressChip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.u_turn_left_rounded,
-              color: AppColors.amber.withValues(alpha: 0.95), size: 20),
+          Icon(
+            Icons.u_turn_left_rounded,
+            color: AppColors.amber.withValues(alpha: 0.95),
+            size: 20,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               demo
                   ? 'Wrong-way demo · alert in ${left}s'
-                  : 'Checking direction · ${left}s',
+                  : 'Vehicles facing you · confirming ${left}s',
               style: GoogleFonts.dmSans(
                 color: Colors.white,
                 fontSize: 13,
@@ -428,11 +498,15 @@ class _LiveBadge extends StatelessWidget {
     required this.paused,
     required this.arming,
     required this.usingAi,
+    this.onStartNow,
   });
 
   final bool paused;
   final bool arming;
   final bool usingAi;
+
+  /// M7: while waiting to move, a tap starts the trip (parked tests).
+  final VoidCallback? onStartNow;
 
   @override
   Widget build(BuildContext context) {
@@ -443,7 +517,7 @@ class _LiveBadge extends StatelessWidget {
       label = 'PAUSED';
     } else if (arming) {
       color = AppColors.sky;
-      label = 'WAITING';
+      label = 'WAITING TO MOVE · TAP TO START';
     } else if (usingAi) {
       color = AppColors.safe;
       label = 'AI LIVE';
@@ -452,7 +526,7 @@ class _LiveBadge extends StatelessWidget {
       label = 'AI OFF';
     }
 
-    return Container(
+    final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
         color: const Color(0xCC12171C),
@@ -479,6 +553,13 @@ class _LiveBadge extends StatelessWidget {
           ),
         ],
       ),
+    );
+
+    if (!arming || onStartNow == null) return badge;
+    return Semantics(
+      button: true,
+      label: 'Start the trip now',
+      child: GestureDetector(onTap: onStartNow, child: badge),
     );
   }
 }
@@ -517,8 +598,8 @@ class _Controls extends StatelessWidget {
             label: !pauseEnabled
                 ? 'Pause unavailable while waiting for trip to start'
                 : paused
-                    ? 'Resume drive'
-                    : 'Pause drive',
+                ? 'Resume drive'
+                : 'Pause drive',
             onTap: onPause,
             size: 48,
             tint: pauseEnabled ? Colors.white : Colors.white38,
@@ -536,7 +617,11 @@ class _Controls extends StatelessWidget {
                 child: const SizedBox(
                   width: 58,
                   height: 58,
-                  child: Icon(Icons.stop_rounded, color: Colors.white, size: 28),
+                  child: Icon(
+                    Icons.stop_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
                 ),
               ),
             ),

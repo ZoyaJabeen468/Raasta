@@ -18,16 +18,14 @@ enum SignAction {
 ///
 /// Declaration order MUST match the model's class ids (0–23).
 enum TrafficSign {
-  mph20(
-    classLabel: '20_mph',
-    // UK 20 mph is class 0. Empty scenes and Pakistani 60 km/h discs
-    // both collapse here, so the label alone is never spoken or used as a
-    // limit. It is only a round speed-limit candidate sent to OCR
-    // (see [isSpeedLimitCandidate]).
+  speedLimit(
+    classLabel: 'speed_limit',
+    // v3 model: every round speed-limit disc (20…120 km/h) is class 0.
+    // The label alone is never spoken or used as a limit: the number is
+    // read by OCR (see [isSpeedLimitCandidate]). Most false positives on
+    // empty road land here too, and OCR finding no valid number drops them.
     action: SignAction.ignore,
-    title: 'Speed limit 20',
-    english: 'Speed limit 20 ahead',
-    urdu: 'آگے رفتار کی حد بیس ہے۔',
+    title: 'Speed limit',
     icon: Icons.speed_rounded,
     color: AppColors.amber,
   ),
@@ -257,7 +255,16 @@ enum TrafficSign {
 
   /// Round speed-limit disc whose number must be read by OCR. Silent on its
   /// own; only an OCR-read number may change the HUD limit.
-  bool get isSpeedLimitCandidate => this == mph20;
+  bool get isSpeedLimitCandidate => this == speedLimit;
+
+  /// Traffic lights are the v3 model's other main source of false
+  /// positives (test precision red 0.51, green 0.67 at the default
+  /// threshold), so they need a little more confidence.
+  bool get isTrafficLight =>
+      this == redLight ||
+      this == yellowLight ||
+      this == greenLight ||
+      this == trafficLight;
 
   /// Sent to OCR once confirmed: every surfaced sign plus the candidate.
   bool get wantsOcr => action != SignAction.ignore || isSpeedLimitCandidate;
@@ -275,7 +282,7 @@ enum TrafficSign {
     if (classCount == 24) return fromClassId(id);
     if (classCount != 22) return null;
     return switch (id) {
-      0 => mph20,
+      0 => speedLimit,
       1 => busStop,
       2 => doNotEnter,
       3 => doNotStop,

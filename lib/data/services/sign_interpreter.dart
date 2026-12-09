@@ -30,7 +30,8 @@ class SignPreparedFrame {
 }
 
 /// Runs the M3 traffic-sign YOLOv8n TFLite model (24 classes, see
-/// [TrafficSign] for the class order).
+/// [TrafficSign] for the class order). The v3 model takes 480x480 input;
+/// the size is read from the model, so older 320 models still load.
 ///
 /// Uses the full frame: signs and lights sit high in the image, so the
 /// lower-ROI crop used for road hazards would cut them off.
@@ -48,7 +49,15 @@ class SignInterpreter {
   static const assetPath = 'assets/models/raasta_signs.tflite';
   static const numClasses = TrafficSign.numClasses;
 
+  /// Best overall F1 of the v3 model is at confidence 0.61.
   static const confThreshold = 0.62;
+
+  /// Stricter bar for traffic lights (see [TrafficSign.isTrafficLight]).
+  /// The v3 F1 curve is flat between 0.6 and 0.75, so little recall is lost.
+  static const lightConfThreshold = 0.70;
+
+  static double thresholdFor(TrafficSign sign) =>
+      sign.isTrafficLight ? lightConfThreshold : confThreshold;
   static const iouThreshold = 0.45;
 
   /// Real signs are small in frame; a box this large is almost always a
@@ -61,7 +70,7 @@ class SignInterpreter {
   Interpreter? _interpreter;
   bool _ready = false;
   bool _nchw = false;
-  int _inputSize = 320;
+  int _inputSize = 480;
   List<int> _inShape = const [];
   List<int> _outShape = const [];
 
@@ -144,6 +153,8 @@ class SignInterpreter {
     final runner = _runner;
     if (runner == null || !_rawFloatIo) return _detectPacked(frame);
 
+    final done = Completer<void>();
+    _inFlight = done.future;
     try {
       final outElements = _outShape.fold<int>(1, (a, b) => a * b);
       final flatIn = frame.flatIn;
@@ -160,8 +171,14 @@ class SignInterpreter {
       lastDebug = 'detect error: $e';
       debugPrint('SignInterpreter async detect failed: $e\n$st');
       return const [];
+    } finally {
+      done.complete();
+      if (identical(_inFlight, done.future)) _inFlight = null;
     }
   }
+
+  /// The frame currently running in the background isolate, if any.
+  Future<void>? _inFlight;
 
   /// Returns NMS-filtered detections at or above [confThreshold].
   List<SignDetection> detect(img.Image rgb) =>
@@ -215,13 +232,29 @@ class SignInterpreter {
     );
   }
 
+  /// Frees the model only after a frame still running in the background
+  /// isolate finishes. Freeing it mid-run is a native crash (same bug as the
+  /// hazard model, see YoloM2Interpreter.close).
   void close() {
     _ready = false;
     final runner = _runner;
+    final interpreter = _interpreter;
+    final pending = _inFlight;
     _runner = null;
-    if (runner != null) unawaited(runner.close());
-    _interpreter?.close();
     _interpreter = null;
+    _inFlight = null;
+
+    Future<void> release() async {
+      if (pending != null) {
+        try {
+          await pending.timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+      if (runner != null) await runner.close();
+      interpreter?.close();
+    }
+
+    unawaited(release());
   }
 
   static Float32List _packInput(img.Image image, int size, bool nchw) {
@@ -398,6 +431,7 @@ class SignInterpreter {
 
       final sign = TrafficSign.fromModel(bestCls, classCount);
       if (sign == null) continue;
+      if (bestScore < thresholdFor(sign)) continue;
 
       dets.add(
         _Det(

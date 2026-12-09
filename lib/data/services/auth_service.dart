@@ -121,6 +121,16 @@ class AuthService {
       throw AuthException(_mapSocialError(e, social));
     } catch (e) {
       debugPrint('Social sign-in error ($social): $e');
+      // ApiException 10 = DEVELOPER_ERROR: this build's signing SHA-1 isn't
+      // registered for the Android app in Firebase.
+      if (social == SocialProvider.google &&
+          e.toString().contains('ApiException: 10')) {
+        throw AuthException(
+          'Google sign-in is not set up for this build yet. Add this '
+          "device build's SHA-1 fingerprint to the Android app in Firebase "
+          'Console (Project settings). See FIREBASE_SETUP.md.',
+        );
+      }
       throw AuthException(
         'Could not sign in with ${social.label}. ${e.toString()}',
       );
@@ -258,10 +268,24 @@ class AuthService {
     }
   }
 
-  Future<void> deleteAccount(String currentPassword) async {
+  /// [beforeDelete] runs after the password is confirmed and before the
+  /// account goes (the cloud backup can only be removed while signed in).
+  Future<void> deleteAccount(
+    String currentPassword, {
+    Future<void> Function(String uid)? beforeDelete,
+  }) async {
     final user = _requireUser();
     try {
       await _reauthenticate(user, currentPassword);
+      if (beforeDelete != null) {
+        try {
+          await beforeDelete(user.uid);
+        } catch (_) {
+          throw AuthException(
+            'Could not remove your cloud backup. Check the internet and try again.',
+          );
+        }
+      }
       await user.delete();
     } on FirebaseAuthException catch (e) {
       throw AuthException(_mapFirebaseError(e));

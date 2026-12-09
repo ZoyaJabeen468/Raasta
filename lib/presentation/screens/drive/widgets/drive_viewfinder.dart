@@ -7,6 +7,35 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/services/hazard_detector.dart';
+import '../../../../data/services/road_zone.dart';
+
+/// The main rear lens (T2 / A4). The ultra-wide shows more roadside but
+/// makes every hazard about half the size, so far potholes were only a few
+/// pixels for the model.
+CameraDescription pickMainBackCamera(List<CameraDescription> cameras) {
+  final backs = cameras
+      .where((c) => c.lensDirection == CameraLensDirection.back)
+      .toList();
+  if (backs.isEmpty) return cameras.first;
+
+  // Lower score wins: the lowest camera id, which on Android is the main
+  // rear lens. Ultra-wide next; macro, depth and tele see only a small patch.
+  int score(CameraDescription c) {
+    final n = c.name.toLowerCase();
+    if (n.contains('tele') || n.contains('macro') || n.contains('depth')) {
+      return 100;
+    }
+    if (n.contains('ultra') || n.contains('uw') || n.contains('0.5')) {
+      return 60;
+    }
+    final id = int.tryParse(c.name);
+    if (id != null) return 10 + id;
+    return 50;
+  }
+
+  backs.sort((a, b) => score(a).compareTo(score(b)));
+  return backs.first;
+}
 
 /// Live camera feed for the drive screen, with a branded fallback when no
 /// camera is available (web preview, emulator, denied permission).
@@ -36,32 +65,6 @@ class _DriveViewfinderState extends State<DriveViewfinder> {
   bool _initializing = true;
   bool _failed = false;
 
-  CameraDescription _pickWidestBackCamera(List<CameraDescription> cameras) {
-    final backs = cameras
-        .where((c) => c.lensDirection == CameraLensDirection.back)
-        .toList();
-    if (backs.isEmpty) return cameras.first;
-
-    // Lower score wins. Ultra-wide first. Otherwise the lowest camera id:
-    // on Android that is the main rear lens. Higher ids are macro or depth,
-    // which only see a small patch of the scene.
-    int score(CameraDescription c) {
-      final n = c.name.toLowerCase();
-      if (n.contains('ultra') || n.contains('uw') || n.contains('0.5')) {
-        return 0;
-      }
-      if (n.contains('tele') || n.contains('macro') || n.contains('depth')) {
-        return 100;
-      }
-      final id = int.tryParse(c.name);
-      if (id != null) return 10 + id;
-      return 50;
-    }
-
-    backs.sort((a, b) => score(a).compareTo(score(b)));
-    return backs.first;
-  }
-
   @override
   void initState() {
     super.initState();
@@ -76,7 +79,7 @@ class _DriveViewfinderState extends State<DriveViewfinder> {
         widget.onCameraReady?.call(null);
         return;
       }
-      final back = _pickWidestBackCamera(cameras);
+      final back = pickMainBackCamera(cameras);
       // medium is mapped to a 4:3 sensor frame (see the camera plugin).
       // high / veryHigh force 16:9, which cuts off the sides of the road.
       final controller = CameraController(
@@ -90,9 +93,12 @@ class _DriveViewfinderState extends State<DriveViewfinder> {
         await controller.dispose();
         return;
       }
+      // 1x. The lowest zoom on a multi-lens phone can switch to the
+      // ultra-wide (e.g. 0.6x), which shrinks every hazard.
       try {
         final minZoom = await controller.getMinZoomLevel();
-        await controller.setZoomLevel(minZoom);
+        final maxZoom = await controller.getMaxZoomLevel();
+        await controller.setZoomLevel(1.0.clamp(minZoom, maxZoom));
       } catch (_) {}
       // Auto focus. Locking immediately froze the lens before it focused,
       // which left the whole preview soft.
@@ -182,6 +188,9 @@ class _FullBleedPreview extends StatelessWidget {
         child: Stack(
           fit: StackFit.passthrough,
           children: [
+            // The AI still skips the top YoloM2Interpreter.roadTopCut of the
+            // frame (sky); the dashed guide line and its label are no longer
+            // drawn (user request, 2026-12-03).
             CameraPreview(controller),
             if (boxes.isNotEmpty)
               Positioned.fill(
@@ -203,7 +212,12 @@ class _HazardBoxesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (final box in boxes) {
+    // Surest box first, so when two labels would overlap the surer one is
+    // shown and the other box keeps its frame without a label.
+    final ordered = List<HazardDetection>.of(boxes)
+      ..sort((a, b) => b.confidence.compareTo(a.confidence));
+    final placedTags = <Rect>[];
+    for (final box in ordered) {
       if (!box.hasBox) continue;
       final rect = Rect.fromLTRB(
         box.left! * size.width,
@@ -213,7 +227,11 @@ class _HazardBoxesPainter extends CustomPainter {
       );
       if (rect.width < 4 || rect.height < 4) continue;
 
-      final color = box.type.color;
+      // T4 / C10: a person or animal close ahead on the road turns red.
+      final close = box.type.isLifeHazard &&
+          box.range == HazardRange.near &&
+          RoadZone.placementOf(box) == Placement.onRoad;
+      final color = close ? AppColors.alert : box.type.color;
 
       // Soft fill
       canvas.drawRRect(
@@ -259,9 +277,12 @@ class _HazardBoxesPainter extends CustomPainter {
 
       final pct = (box.confidence * 100).clamp(0, 99).round();
       final band = box.range?.shortLabel;
-      final label = band != null
-          ? '${box.type.label}  $pct%  ·  $band'
-          : '${box.type.label}  $pct%';
+      final name = box.unsureAnimal ? 'Animal' : box.type.label;
+      final label = close
+          ? '$name  $pct%  ·  CLOSE'
+          : band != null
+          ? '$name  $pct%  ·  $band'
+          : '$name  $pct%';
 
       final builder = ui.ParagraphBuilder(
         ui.ParagraphStyle(
@@ -282,9 +303,12 @@ class _HazardBoxesPainter extends CustomPainter {
       var tagTop = rect.top - tagH - 6;
       if (tagTop < 4) tagTop = rect.top + 6;
       final tagLeft = rect.left.clamp(4.0, size.width - tagW - 4);
+      final tagBounds = Rect.fromLTWH(tagLeft, tagTop, tagW, tagH);
+      if (placedTags.any((r) => r.overlaps(tagBounds))) continue;
+      placedTags.add(tagBounds);
 
       final tagRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(tagLeft, tagTop, tagW, tagH),
+        tagBounds,
         const Radius.circular(8),
       );
       canvas.drawRRect(

@@ -14,6 +14,7 @@ class ScoreRing extends StatelessWidget {
     this.hasData = true,
     this.size = 140,
     this.caption,
+    this.horizontal = false,
   });
 
   final int score;
@@ -21,11 +22,11 @@ class ScoreRing extends StatelessWidget {
   final double size;
   final String? caption;
 
-  static Color tintFor(
-    BuildContext context,
-    int score, {
-    bool hasData = true,
-  }) {
+  /// Ring on the left, verdict and caption on the right. Takes far less
+  /// height than the stacked layout.
+  final bool horizontal;
+
+  static Color tintFor(BuildContext context, int score, {bool hasData = true}) {
     return SafetyScale.tint(
       score,
       hasData: hasData,
@@ -39,65 +40,93 @@ class ScoreRing extends StatelessWidget {
     final tint = tintFor(context, score, hasData: hasData);
     final verdict = SafetyScale.verdict(score, hasData: hasData);
 
+    final ring = SizedBox(
+      width: size,
+      height: size,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: hasData ? score / 100 : 0),
+        duration: const Duration(milliseconds: 850),
+        curve: Curves.easeOutCubic,
+        builder: (context, t, _) => CustomPaint(
+          painter: _RingPainter(progress: t, color: tint, track: p.surfaceAlt),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  hasData ? '${(t * 100).round()}' : '—',
+                  style: GoogleFonts.sora(
+                    fontSize: size * 0.27,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                    height: 1,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'of 100',
+                  style: GoogleFonts.dmSans(
+                    fontSize: size * 0.08,
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final verdictPill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        verdict,
+        style: GoogleFonts.dmSans(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: tint,
+        ),
+      ),
+    );
+
+    if (horizontal) {
+      return Row(
+        children: [
+          ring,
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                verdictPill,
+                if (caption != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    caption!,
+                    style: GoogleFonts.dmSans(
+                      fontSize: 12,
+                      color: p.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: size,
-          height: size,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: hasData ? score / 100 : 0),
-            duration: const Duration(milliseconds: 850),
-            curve: Curves.easeOutCubic,
-            builder: (context, t, _) => CustomPaint(
-              painter: _RingPainter(
-                progress: t,
-                color: tint,
-                track: p.surfaceAlt,
-              ),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      hasData ? '${(t * 100).round()}' : '—',
-                      style: GoogleFonts.sora(
-                        fontSize: size * 0.27,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                        height: 1,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'of 100',
-                      style: GoogleFonts.dmSans(
-                        fontSize: size * 0.08,
-                        color: p.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        ring,
         const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: tint.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(99),
-          ),
-          child: Text(
-            verdict,
-            style: GoogleFonts.dmSans(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: tint,
-            ),
-          ),
-        ),
+        verdictPill,
         if (caption != null) ...[
           const SizedBox(height: 8),
           Text(

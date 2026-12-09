@@ -10,6 +10,7 @@ class Achievement {
     required this.requirement,
     required this.unlocked,
     required this.progress,
+    required this.progressLabel,
   });
 
   final String label;
@@ -20,6 +21,9 @@ class Achievement {
   /// 0–1 toward unlocking.
   final double progress;
 
+  /// Short progress text for a locked achievement, e.g. "2/7 days".
+  final String progressLabel;
+
   static List<Achievement> evaluate(TripStats stats) {
     return [
       Achievement(
@@ -28,6 +32,7 @@ class Achievement {
         requirement: 'Finish one drive',
         unlocked: stats.totalTrips >= 1,
         progress: (stats.totalTrips / 1).clamp(0, 1).toDouble(),
+        progressLabel: '${stats.totalTrips.clamp(0, 1)}/1 drive',
       ),
       Achievement(
         label: '7-day streak',
@@ -35,6 +40,7 @@ class Achievement {
         requirement: 'Drive 7 days in a row',
         unlocked: stats.streakDays >= 7,
         progress: (stats.streakDays / 7).clamp(0, 1).toDouble(),
+        progressLabel: '${stats.streakDays.clamp(0, 7)}/7 days',
       ),
       Achievement(
         label: 'Safe driver',
@@ -44,6 +50,9 @@ class Achievement {
         progress: stats.totalTrips == 0
             ? 0
             : (stats.safetyScore / 90).clamp(0, 1).toDouble(),
+        progressLabel: stats.totalTrips < 3
+            ? '${stats.totalTrips}/3 drives'
+            : 'Score ${stats.safetyScore}/90',
       ),
       Achievement(
         label: 'Explorer',
@@ -51,6 +60,8 @@ class Achievement {
         requirement: 'Cover 50 km with RAASTA',
         unlocked: stats.totalDistanceMeters >= 50000,
         progress: (stats.totalDistanceMeters / 50000).clamp(0, 1).toDouble(),
+        progressLabel:
+            '${(stats.totalDistanceMeters / 1000).clamp(0, 50).floor()}/50 km',
       ),
     ];
   }

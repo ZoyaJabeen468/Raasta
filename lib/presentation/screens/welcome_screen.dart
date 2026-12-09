@@ -208,7 +208,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                     AppRoutes.signup,
                                   ),
                           child: Text(
-                            'Create an account',
+                            'Sign up',
                             style: GoogleFonts.dmSans(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,

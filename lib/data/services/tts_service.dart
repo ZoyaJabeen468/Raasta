@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import '../models/hazard_phrases.dart';
 import '../models/hazard_type.dart';
 import '../models/language_preference.dart';
 import 'hazard_detector.dart';
@@ -14,16 +15,18 @@ class TtsService {
   bool _signSpeaking = false;
   DateTime? _lastAnnounceAt;
   HazardType? _lastHazardType;
-  HazardType? _pendingHazard;
-  LanguagePreference? _pendingLanguage;
-  HazardRange? _pendingRange;
-  int? _pendingEta;
+  /// A warning from the other slot (road vs life) that arrived while
+  /// speaking; it is said right after.
+  _HazardSpeech? _pending;
 
   /// Cached result of probing the device for an Urdu-capable locale.
   String? _urduLocale;
   bool _urduProbed = false;
 
   static const _minGap = Duration(seconds: 5);
+
+  /// Opens the engine so the first sign is not waiting on setup.
+  Future<void> warmUp() => _ensure();
 
   Future<void> _ensure() async {
     if (_ready) return;
@@ -111,9 +114,11 @@ class TtsService {
     return r == 1 || r == true || r == null;
   }
 
+  /// `focus: true` asks Android for short audio focus, so music from another
+  /// app gets quieter while RAASTA speaks and returns after (A14).
   Future<void> _speak(String text) async {
     if (text.trim().isEmpty) return;
-    await _tts.speak(text);
+    await _tts.speak(text, focus: true);
   }
 
   /// Test alert for onboarding / settings.
@@ -160,19 +165,30 @@ class TtsService {
     LanguagePreference language, {
     HazardRange? range,
     int? etaSeconds,
+    int count = 1,
+    bool roadside = false,
+    bool urgent = false,
+    bool crowd = false,
+    bool unsureAnimal = false,
   }) async {
+    final speech = _HazardSpeech(
+      type: type,
+      language: language,
+      range: range,
+      etaSeconds: etaSeconds,
+      count: count,
+      roadside: roadside,
+      urgent: urgent,
+      crowd: crowd,
+      unsureAnimal: unsureAnimal,
+    );
     if (type == HazardType.crack && _speaking) return;
     if (_speaking) {
       final current = _lastHazardType;
       final otherSlot = current != null &&
           ((type.isLifeHazard && current.isRoadHazard) ||
               (type.isRoadHazard && current.isLifeHazard));
-      if (otherSlot && type != HazardType.crack) {
-        _pendingHazard = type;
-        _pendingLanguage = language;
-        _pendingRange = range;
-        _pendingEta = etaSeconds;
-      }
+      if (otherSlot && type != HazardType.crack) _pending = speech;
       return;
     }
     final now = DateTime.now();
@@ -191,69 +207,110 @@ class TtsService {
     try {
       await _ensure();
       await _tts.stop();
-      await _announceBoth(type, language, range, etaSeconds);
+      await _announceBoth(speech);
     } finally {
       _speaking = false;
-      final pending = _pendingHazard;
-      final pendingLang = _pendingLanguage;
-      if (pending != null && pendingLang != null) {
-        _pendingHazard = null;
-        _pendingLanguage = null;
-        final pendingRange = _pendingRange;
-        final pendingEta = _pendingEta;
-        _pendingRange = null;
-        _pendingEta = null;
+      final next = _pending;
+      if (next != null) {
+        _pending = null;
         await announceHazard(
-          pending,
-          pendingLang,
-          range: pendingRange,
-          etaSeconds: pendingEta,
+          next.type,
+          next.language,
+          range: next.range,
+          etaSeconds: next.etaSeconds,
+          count: next.count,
+          roadside: next.roadside,
+          urgent: next.urgent,
+          crowd: next.crowd,
+          unsureAnimal: next.unsureAnimal,
         );
       }
     }
   }
 
-  Future<void> _announceBoth(
-    HazardType type,
-    LanguagePreference language,
-    HazardRange? range,
-    int? etaSeconds,
-  ) async {
+  Future<void> _announceBoth(_HazardSpeech s) async {
+    final language = s.language;
+    final en = HazardPhrases.english(
+      s.type,
+      range: s.range,
+      etaSeconds: s.etaSeconds,
+      count: s.count,
+      roadside: s.roadside,
+      urgent: s.urgent,
+      crowd: s.crowd,
+      unsureAnimal: s.unsureAnimal,
+    );
+    final ur = HazardPhrases.urdu(
+      s.type,
+      range: s.range,
+      etaSeconds: s.etaSeconds,
+      count: s.count,
+      roadside: s.roadside,
+      urgent: s.urgent,
+      crowd: s.crowd,
+      unsureAnimal: s.unsureAnimal,
+    );
     if (language == LanguagePreference.english) {
       await _setEnglish();
-      await _speak(_english(type, range, etaSeconds));
+      await _speak(en);
       return;
     }
 
     if (language == LanguagePreference.urdu) {
       if (await _setUrdu()) {
-        await _speak(_urdu(type, range, etaSeconds));
+        await _speak(ur);
       } else {
         await _setEnglish();
-        await _speak(_english(type, range, etaSeconds));
+        await _speak(en);
       }
       return;
     }
 
     // Bilingual: English first, then Urdu with its own voice.
     await _setEnglish();
-    await _speak(_english(type, range, etaSeconds));
+    await _speak(en);
     if (await _setUrdu()) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      await _speak(_urdu(type, range, etaSeconds));
+      await _speak(ur);
+    }
+  }
+
+  /// M6: the most urgent warning. Interrupts whatever is being spoken instead
+  /// of waiting for a free slot, so it is never dropped.
+  Future<void> announceWrongWay(LanguagePreference language) async {
+    _pending = null;
+    _speaking = true;
+    _lastAnnounceAt = DateTime.now();
+    _lastHazardType = HazardType.wrongWay;
+    try {
+      await _ensure();
+      await _tts.stop();
+      await _announceBoth(
+        _HazardSpeech(type: HazardType.wrongWay, language: language),
+      );
+    } finally {
+      _speaking = false;
     }
   }
 
   /// Speaks an overspeed warning in the driver's preferred language.
+  /// [severe]: far over the limit, so the stronger "slow down now".
   Future<void> announceOverspeed(
     LanguagePreference language, {
     required int limitKph,
+    bool severe = false,
   }) async {
     await _ensure();
     await _tts.stop();
 
-    final en = 'Slow down. Speed limit is $limitKph kilometres per hour.';
-    final ur = 'رفتار کم کریں۔ رفتار کی حد $limitKph کلومیٹر فی گھنٹہ ہے۔';
+    final en = severe
+        ? 'Slow down now. You are far over the $limitKph kilometres per '
+              'hour limit.'
+        : 'Slow down. Speed limit is $limitKph kilometres per hour.';
+    final ur = severe
+        ? 'فوراً رفتار کم کریں۔ آپ $limitKph کلومیٹر فی گھنٹہ کی حد سے بہت '
+              'زیادہ تیز ہیں۔'
+        : 'رفتار کم کریں۔ رفتار کی حد $limitKph کلومیٹر فی گھنٹہ ہے۔';
 
     if (language == LanguagePreference.english) {
       await _setEnglish();
@@ -290,6 +347,7 @@ class TtsService {
     required String urdu,
   }) async {
     if (_speaking || _signSpeaking) return false;
+    // Only yield to a recent hazard. Sign-to-sign must not wait 5s.
     final last = _lastAnnounceAt;
     if (last != null && DateTime.now().difference(last) < _minGap) {
       return false;
@@ -298,6 +356,7 @@ class TtsService {
     try {
       await _ensure();
       if (_speaking) return false;
+      await _tts.setSpeechRate(0.56);
 
       if (language == LanguagePreference.english) {
         await _setEnglish();
@@ -323,6 +382,9 @@ class TtsService {
       return true;
     } finally {
       _signSpeaking = false;
+      try {
+        await _tts.setSpeechRate(0.47);
+      } catch (_) {}
     }
   }
 
@@ -337,81 +399,30 @@ class TtsService {
     urdu: 'رفتار کی حد $limitKph ہے',
   );
 
-  String _placeEn(HazardRange? range, int? etaSeconds) {
-    final band = range?.english ?? 'ahead';
-    if (etaSeconds == null) return band;
-    return '$band, about $etaSeconds seconds';
-  }
-
-  String _placeUr(HazardRange? range, int? etaSeconds) {
-    final band = range?.urdu ?? 'آگے';
-    if (etaSeconds == null) return band;
-    return '$band، تقریباً $etaSeconds سیکنڈ';
-  }
-
-  String _english(HazardType type, HazardRange? range, int? etaSeconds) {
-    final dist = _placeEn(range, etaSeconds);
-    switch (type) {
-      case HazardType.person:
-        return 'Slow down now. Pedestrian $dist.';
-      case HazardType.cow:
-        return 'Slow down now. Cow on the road $dist.';
-      case HazardType.buffalo:
-        return 'Slow down now. Buffalo on the road $dist.';
-      case HazardType.dog:
-        return 'Slow down now. Dog on the road $dist.';
-      case HazardType.cat:
-        return 'Slow down now. Animal on the road $dist.';
-      case HazardType.horse:
-        return 'Slow down now. Horse on the road $dist.';
-      case HazardType.donkey:
-        return 'Slow down now. Donkey on the road $dist.';
-      case HazardType.goat:
-        return 'Slow down now. Goat on the road $dist.';
-      case HazardType.speedBump:
-        return 'Slow down. Speed bump $dist.';
-      case HazardType.pothole:
-        return 'Pothole $dist.';
-      case HazardType.crack:
-        return 'Cracked road.';
-      case HazardType.roadSign:
-        return 'Road sign $dist.';
-      case HazardType.wrongWay:
-        return 'Warning. You appear to be driving the wrong way. Turn around safely.';
-    }
-  }
-
-  String _urdu(HazardType type, HazardRange? range, int? etaSeconds) {
-    final dist = _placeUr(range, etaSeconds);
-    switch (type) {
-      case HazardType.person:
-        return 'ابھی رفتار کم کریں۔ $dist شخص ہے۔';
-      case HazardType.cow:
-        return 'ابھی رفتار کم کریں۔ $dist گائے ہے۔';
-      case HazardType.buffalo:
-        return 'ابھی رفتار کم کریں۔ $dist بھینس ہے۔';
-      case HazardType.dog:
-        return 'ابھی رفتار کم کریں۔ $dist کتا ہے۔';
-      case HazardType.cat:
-        return 'ابھی رفتار کم کریں۔ $dist جانور ہے۔';
-      case HazardType.horse:
-        return 'ابھی رفتار کم کریں۔ $dist گھوڑا ہے۔';
-      case HazardType.donkey:
-        return 'ابھی رفتار کم کریں۔ $dist گدھا ہے۔';
-      case HazardType.goat:
-        return 'ابھی رفتار کم کریں۔ $dist بکری ہے۔';
-      case HazardType.speedBump:
-        return 'رفتار کم کریں۔ $dist سپیڈ بریکر ہے۔';
-      case HazardType.pothole:
-        return '$dist گڑھا ہے۔';
-      case HazardType.crack:
-        return 'ٹوٹی سڑک ہے۔';
-      case HazardType.roadSign:
-        return '$dist سڑک کا نشان ہے۔';
-      case HazardType.wrongWay:
-        return 'خبردار۔ آپ غلط سمت میں جا رہے ہیں۔ محفوظ طریقے سے مڑیں۔';
-    }
-  }
-
   Future<void> stop() => _tts.stop();
+}
+
+/// One hazard warning to speak.
+class _HazardSpeech {
+  const _HazardSpeech({
+    required this.type,
+    required this.language,
+    this.range,
+    this.etaSeconds,
+    this.count = 1,
+    this.roadside = false,
+    this.urgent = false,
+    this.crowd = false,
+    this.unsureAnimal = false,
+  });
+
+  final bool unsureAnimal;
+  final HazardType type;
+  final LanguagePreference language;
+  final HazardRange? range;
+  final int? etaSeconds;
+  final int count;
+  final bool roadside;
+  final bool urgent;
+  final bool crowd;
 }

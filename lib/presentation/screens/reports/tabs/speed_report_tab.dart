@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/report_data.dart';
 import '../../../widgets/app_card.dart';
 import '../../../widgets/raasta_nav_bar.dart';
@@ -43,48 +44,29 @@ class SpeedReportTab extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, RaastaNavBar.contentInset),
       children: [
         const SectionLabel('Speed statistics'),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.speed_outlined,
-                value: '${report.avgSpeedKph.round()} km/h',
-                label: 'Average speed',
-                compact: true,
-              ),
+        StatGrid(
+          items: [
+            StatItem(
+              icon: Icons.speed_outlined,
+              value: '${report.avgSpeedKph.round()} km/h',
+              label: 'Average speed',
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.speed_outlined,
-                value: '${report.maxSpeedKph.round()} km/h',
-                label: 'Top speed',
-                accent: AppColors.teal,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.speed_outlined,
+              value: '${report.maxSpeedKph.round()} km/h',
+              label: 'Top speed',
+              accent: AppColors.teal,
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: StatTile(
-                icon: Icons.warning_amber_outlined,
-                value: '${report.overspeedCount}',
-                label: 'Overspeed alerts',
-                accent: overspeedTint,
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.warning_amber_outlined,
+              value: '${report.overspeedCount}',
+              label: 'Overspeed alerts',
+              accent: overspeedTint,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatTile(
-                icon: Icons.trending_up_outlined,
-                value: report.fastestDay ?? '—',
-                label: 'Fastest day',
-                compact: true,
-              ),
+            StatItem(
+              icon: Icons.trending_up_outlined,
+              value: report.fastestDay ?? '—',
+              label: 'Fastest day',
             ),
           ],
         ),
@@ -94,6 +76,7 @@ class SpeedReportTab extends StatelessWidget {
           radius: 14,
           padding: const EdgeInsets.fromLTRB(14, 16, 16, 14),
           child: LineChart(
+            height: 130,
             values: report.dailyAvgSpeed,
             labels: report.dayLabels,
             color: AppColors.teal,
@@ -113,19 +96,85 @@ class SpeedReportTab extends StatelessWidget {
                 tint: AppColors.teal,
               ),
               InsightRow(
-                icon: Icons.shield_outlined,
-                label: report.overspeedCount == 0
-                    ? 'No overspeed alerts'
-                    : 'Overspeed alerts recorded',
-                value: '${report.overspeedCount}',
-                tint: overspeedTint,
-              ),
-              InsightRow(
                 icon: Icons.info_outline_rounded,
                 label: 'Speeds are estimated from trip distance and time',
                 value: '',
                 tint: AppColors.amber,
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SectionLabel('Road signs'),
+        Row(
+          children: [
+            Expanded(
+              child: StatTile(
+                icon: Icons.signpost_outlined,
+                value: '${report.signsRead}',
+                label: 'Signs read',
+                accent: AppColors.sky,
+                compact: true,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: StatTile(
+                icon: Icons.speed_outlined,
+                value: '${report.speedLimitsRead}',
+                label: 'Limits from signs',
+                accent: AppColors.amber,
+                compact: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          radius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            children: [
+              InsightRow(
+                icon: Icons.timer_outlined,
+                label: 'Time over the limit',
+                value: Format.duration(report.secondsOverLimit),
+                tint: report.secondsOverLimit == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              InsightRow(
+                icon: Icons.trending_up_rounded,
+                label: 'Worst overspeed',
+                value: report.worstOverKph <= 0
+                    ? '-'
+                    : '+${report.worstOverKph.round()} km/h',
+                tint: report.worstOverKph <= 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              InsightRow(
+                icon: Icons.rule_rounded,
+                label: 'Overspeed against a sign limit',
+                value: '${report.signLimitWarnings}',
+                tint: report.signLimitWarnings == 0
+                    ? AppColors.safe
+                    : AppColors.alert,
+              ),
+              if (report.topSigns.isEmpty)
+                InsightRow(
+                  icon: Icons.info_outline_rounded,
+                  label: 'Signs appear here after a drive with the camera on',
+                  value: '',
+                  tint: AppColors.sky,
+                ),
+              for (final entry in report.topSigns)
+                InsightRow(
+                  icon: Icons.signpost_outlined,
+                  label: entry.key,
+                  value: '${entry.value}',
+                  tint: AppColors.sky,
+                ),
             ],
           ),
         ),

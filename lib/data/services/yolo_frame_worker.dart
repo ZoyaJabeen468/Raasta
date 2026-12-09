@@ -56,6 +56,25 @@ class YoloFrameWorker {
   int inputSize = 320;
   String debug = 'not started';
 
+  /// Last frame, in milliseconds: image preparation, model, box reading.
+  int lastPrepMs = 0;
+  int lastInferMs = 0;
+  int lastPostMs = 0;
+
+  /// T5: brightness (0-255) of the last frame and the night boost used.
+  double lastLuma = -1;
+  double lastGamma = 1.0;
+
+  /// Short form for the debug chip and log, e.g.
+  /// "prep 140 · model 980 · post 6 ms · light 42 boost 0.62".
+  String get timing =>
+      'prep $lastPrepMs · model $lastInferMs · post $lastPostMs ms · '
+      'light ${lastLuma.round()} '
+      '${lastGamma < 0.999 ? 'boost ${lastGamma.toStringAsFixed(2)}' : 'no boost'}';
+
+  /// Which accelerator the model runs on (cpu, xnnpack, gpu).
+  String get accelerator => _yolo.accelerator;
+
   bool get isReady => _ready;
 
   Future<bool> start() async {
@@ -79,15 +98,22 @@ class YoloFrameWorker {
     try {
       final inputSize = _yolo.inputSize;
       final nchw = _yolo.isNchw;
+      final clock = Stopwatch()..start();
       final pre = await _preprocess(frame, inputSize, nchw);
       if (pre == null) return null;
+      lastPrepMs = clock.elapsedMilliseconds;
+      lastLuma = pre.meanLuma;
+      lastGamma = pre.gamma;
 
+      clock.reset();
       final output = await _yolo.runModelAsync(pre.flatIn);
       if (output == null) {
         debug = _yolo.lastDebug;
         return null;
       }
+      lastInferMs = clock.elapsedMilliseconds;
 
+      clock.reset();
       // NMS is cheap; spawning a second isolate per frame was the lag.
       final result = YoloM2Interpreter.postprocessStatic(
         YoloPostProcessData(
@@ -102,6 +128,7 @@ class YoloFrameWorker {
           inputSize: inputSize,
         ),
       );
+      lastPostMs = clock.elapsedMilliseconds;
       debug = _yolo.lastDebug;
       return result;
     } catch (e, st) {
@@ -199,6 +226,8 @@ class YoloFrameWorker {
         gain: (message['gain'] as num).toDouble(),
         padX: (message['padX'] as num).toDouble(),
         padY: (message['padY'] as num).toDouble(),
+        meanLuma: (message['luma'] as num?)?.toDouble() ?? -1,
+        gamma: (message['gamma'] as num?)?.toDouble() ?? 1.0,
       ),
     );
   }
@@ -266,6 +295,8 @@ void _prepIsolateMain(SendPort replies) {
         'gain': pre.gain,
         'padX': pre.padX,
         'padY': pre.padY,
+        'luma': pre.meanLuma,
+        'gamma': pre.gamma,
       });
     } catch (e) {
       replies.send(<String, Object?>{'id': id, 'ok': false, 'err': '$e'});
@@ -278,21 +309,42 @@ YoloPreProcessResult? _prepareFrame(
   int inputSize,
   bool nchw,
 ) {
-  if (!frame.isBgra) return _yuvToTensor(frame, inputSize, nchw);
+  if (!frame.isBgra) {
+    return _yuvToTensor(
+      frame,
+      inputSize,
+      nchw,
+      topCut: YoloM2Interpreter.roadTopCut,
+    );
+  }
   final rgb = _toRgb(frame);
   if (rgb == null) return null;
   final small = _downscale(rgb, inputSize);
   return YoloM2Interpreter.preprocessStatic(small, inputSize, nchw);
 }
 
-/// Rotates, letterboxes and normalises a YUV frame straight into the model
-/// tensor in one pass. Building img.Image copies for each step cost ~2 s a
-/// frame on the phone (0.4 fps on the debug pill).
+/// Test access to the fast YUV path.
+@visibleForTesting
+YoloPreProcessResult? debugYuvToTensor(
+  YoloCameraFrame frame,
+  int size,
+  bool nchw, {
+  double topCut = 0,
+}) => _yuvToTensor(frame, size, nchw, topCut: topCut);
+
+/// Rotates, crops, letterboxes and normalises a YUV frame straight into the
+/// model tensor in one pass. Building img.Image copies for each step cost
+/// ~2 s a frame on the phone (0.4 fps on the debug pill).
+///
+/// [topCut] drops that share of the upright frame from the top (sky). The
+/// result keeps the full frame size and reports the cut as `roiOffsetY`, so
+/// boxes come back in full-frame coordinates.
 YoloPreProcessResult? _yuvToTensor(
   YoloCameraFrame frame,
   int size,
-  bool nchw,
-) {
+  bool nchw, {
+  double topCut = 0,
+}) {
   final u = frame.plane1;
   final v = frame.plane2;
   if (u == null || v == null) return null;
@@ -305,7 +357,9 @@ YoloPreProcessResult? _yuvToTensor(
   );
   final swap = rotation == 90 || rotation == 270;
   final rw = swap ? h : w;
-  final rh = swap ? w : h;
+  final fullH = swap ? w : h;
+  final y0 = (fullH * topCut.clamp(0.0, 0.9)).round();
+  final rh = fullH - y0;                     // rows the model sees
   final scale = math.min(size / rw, size / rh);
   final nw = (rw * scale).round().clamp(1, size);
   final nh = (rh * scale).round().clamp(1, size);
@@ -321,7 +375,7 @@ YoloPreProcessResult? _yuvToTensor(
   }
   final rys = Int32List(nh);
   for (var oy = 0; oy < nh; oy++) {
-    rys[oy] = ((oy + 0.5) * rh / nh).floor().clamp(0, rh - 1);
+    rys[oy] = y0 + ((oy + 0.5) * rh / nh).floor().clamp(0, rh - 1);
   }
 
   final yStride = frame.rowStride0;
@@ -331,6 +385,38 @@ YoloPreProcessResult? _yuvToTensor(
   final uLast = u.length - 1;
   final vLast = v.length - 1;
   const inv = 1 / 255.0;
+
+  // Sensor index of upright pixel (rx, ry). Matches img.copyRotate so boxes
+  // line up with the old path.
+  int srcIndex(int rx, int ry) {
+    switch (rotation) {
+      case 90:
+        return (h - 1 - rx) * yStride + ry;
+      case 180:
+        return (h - 1 - ry) * yStride + (w - 1 - rx);
+      case 270:
+        return rx * yStride + (w - 1 - ry);
+      default:
+        return ry * yStride + rx;
+    }
+  }
+
+  // T5 night boost: measure the brightness of the area the model sees, on a
+  // sparse grid, and brighten the luma channel if it is dark.
+  var lumaSum = 0;
+  var lumaN = 0;
+  const step = NightBoost.sampleStep;
+  for (var oy = step ~/ 2; oy < nh; oy += step) {
+    for (var ox = step ~/ 2; ox < nw; ox += step) {
+      final yi = srcIndex(rxs[ox], rys[oy]);
+      if (yi >= yLen) continue;
+      lumaSum += yPlane[yi];
+      lumaN++;
+    }
+  }
+  final meanLuma = lumaN == 0 ? 255.0 : lumaSum / lumaN;
+  final gamma = NightBoost.gammaFor(meanLuma);
+  final lut = NightBoost.tableFor(gamma);
 
   for (var oy = 0; oy < nh; oy++) {
     final ry = rys[oy];
@@ -356,7 +442,7 @@ YoloPreProcessResult? _yuvToTensor(
       }
       final yi = sy * yStride + sx;
       if (yi >= yLen) continue;
-      final yp = yPlane[yi];
+      final yp = lut == null ? yPlane[yi] : lut[yPlane[yi]];
       final uvi = (sy >> 1) * uvStride + (sx >> 1) * uvPixel;
       final up = u[uvi > uLast ? uLast : uvi] - 128;
       final vp = v[uvi > vLast ? vLast : uvi] - 128;
@@ -380,11 +466,13 @@ YoloPreProcessResult? _yuvToTensor(
   return YoloPreProcessResult(
     flatIn: floats,
     frameW: rw,
-    frameH: rh,
-    roiOffsetY: 0,
+    frameH: fullH,
+    roiOffsetY: y0,
     gain: scale,
     padX: dx.toDouble(),
     padY: dy.toDouble(),
+    meanLuma: meanLuma,
+    gamma: gamma,
   );
 }
 

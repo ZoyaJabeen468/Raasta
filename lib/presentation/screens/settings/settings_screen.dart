@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/routes.dart';
+import '../../../core/speed/speed_config.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
@@ -18,7 +19,8 @@ import '../../widgets/app_card.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/settings_tiles.dart';
 
-const _appVersion = 'v0.5.0 · M2+M5+M6';
+/// Matches `version` in pubspec.yaml.
+const _appVersion = 'v1.0.0';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -127,6 +129,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// Bottom sheet with one option per row; returns the picked one.
+  Future<T?> _pickOption<T>({
+    required String title,
+    required List<T> options,
+    required T selected,
+    required String Function(T) label,
+    String Function(T)? subtitle,
+  }) {
+    final p = context.palette;
+    return showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: p.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 14),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: p.border,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                title,
+                style: GoogleFonts.sora(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              for (final option in options)
+                ListTile(
+                  title: Text(
+                    label(option),
+                    style: GoogleFonts.dmSans(
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                  subtitle: subtitle == null
+                      ? null
+                      : Text(
+                          subtitle(option),
+                          style: GoogleFonts.dmSans(color: p.textSecondary),
+                        ),
+                  trailing: option == selected
+                      ? Icon(Icons.check_circle_rounded, color: p.brand)
+                      : null,
+                  onTap: () => Navigator.of(sheetContext).pop(option),
+                ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickRoadType() async {
+    final settings = context.read<SettingsProvider>();
+    final choice = await _pickOption<RoadType>(
+      title: 'Road type',
+      options: RoadType.values,
+      selected: settings.settings.roadType,
+      label: (t) => t.label,
+      subtitle: (t) => t == RoadType.custom
+          ? 'Your own limit (${settings.settings.customSpeedLimitKph} km/h)'
+          : 'Default limit ${t.presetLimitKph} km/h',
+    );
+    if (choice == null) return;
+    await settings.setRoadType(choice);
+    if (choice == RoadType.custom && mounted) await _pickCustomLimit();
+  }
+
+  Future<void> _pickCustomLimit() async {
+    final settings = context.read<SettingsProvider>();
+    final choice = await _pickOption<int>(
+      title: 'Custom speed limit',
+      options: customLimitChoices,
+      selected: settings.settings.customSpeedLimitKph,
+      label: (kph) => '$kph km/h',
+    );
+    if (choice != null) await settings.setCustomSpeedLimit(choice);
+  }
+
+  Future<void> _pickTolerance() async {
+    final settings = context.read<SettingsProvider>();
+    final choice = await _pickOption<int>(
+      title: 'Speeding tolerance',
+      options: speedToleranceChoices,
+      selected: settings.settings.speedToleranceKph,
+      label: (kph) => kph == 0 ? 'Exact limit' : '+$kph km/h',
+      subtitle: (kph) => kph == 0
+          ? 'Warn as soon as you pass the limit'
+          : 'Warn only above limit + $kph km/h',
+    );
+    if (choice != null) await settings.setSpeedTolerance(choice);
+  }
+
   Future<void> _testVoice() async {
     final settings = context.read<SettingsProvider>();
     setState(() => _testingVoice = true);
@@ -146,35 +257,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _testingVoice = false);
     }
-  }
-
-  Future<void> _confirmSignOut() async {
-    final auth = context.read<AuthProvider>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('Your trips stay saved on this device.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.alert),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-    await auth.signOut();
-    if (!mounted) return;
-    Navigator.of(
-      context,
-    ).pushNamedAndRemoveUntil(AppRoutes.welcome, (_) => false);
   }
 
   @override
@@ -208,7 +290,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Voice & language'),
             SettingsGroup(
               children: [
@@ -238,7 +320,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Notifications'),
             SettingsGroup(
               children: [
@@ -252,6 +334,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             const SizedBox(height: 22),
+            const SectionLabel('M4 · Speed monitoring'),
+            SettingsGroup(
+              children: [
+                SettingsSwitch(
+                  icon: Icons.speed_rounded,
+                  title: 'Speed alerts',
+                  subtitle: config.speedAlerts
+                      ? 'Banner and voice when you speed'
+                      : 'Off: speed and limit still shown',
+                  value: config.speedAlerts,
+                  onChanged: settings.setSpeedAlerts,
+                ),
+                SettingsRow(
+                  icon: Icons.add_road_rounded,
+                  title: 'Road type',
+                  subtitle:
+                      '${config.roadType.label} · default limit '
+                      '${config.speedConfig.defaultLimitKph} km/h '
+                      '(signs override it)',
+                  onTap: _pickRoadType,
+                ),
+                if (config.roadType == RoadType.custom)
+                  SettingsRow(
+                    icon: Icons.tune_rounded,
+                    title: 'Custom limit',
+                    subtitle: '${config.customSpeedLimitKph} km/h',
+                    onTap: _pickCustomLimit,
+                  ),
+                SettingsRow(
+                  icon: Icons.unfold_more_rounded,
+                  title: 'Speeding tolerance',
+                  subtitle: config.speedToleranceKph == 0
+                      ? 'Exact limit'
+                      : '+${config.speedToleranceKph} km/h over the limit',
+                  onTap: _pickTolerance,
+                ),
+                SettingsSwitch(
+                  icon: Icons.science_outlined,
+                  title: 'Speed demo mode',
+                  subtitle: config.speedDemoMode
+                      ? 'On Drive: simulated speed goes over the limit'
+                      : 'Off: real GPS speed',
+                  value: config.speedDemoMode,
+                  onChanged: settings.setSpeedDemoMode,
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
             const SectionLabel('M6 · Wrong-way (demo)'),
             SettingsGroup(
               children: [
@@ -259,17 +389,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.u_turn_left_rounded,
                   title: 'Wrong-way demo mode',
                   subtitle: config.wrongWayDemoMode
-                      ? 'On Drive: alert after ~20s (FYP demo)'
-                      : 'Off: uses GPS heading vs trip direction (~60s)',
+                      ? 'On Drive: alert after ~20s, not saved to trips'
+                      : 'Off: camera traffic flow + GPS, confirmed over 60s',
                   value: config.wrongWayDemoMode,
                   onChanged: settings.setWrongWayDemoMode,
                 ),
+                SettingsSwitch(
+                  icon: Icons.ondemand_video_rounded,
+                  title: 'Wrong-way video test',
+                  subtitle: config.wrongWayVideoTest
+                      ? 'On: real camera check on simulated speed, not saved'
+                      : 'Off: needs real GPS movement (8 km/h+)',
+                  value: config.wrongWayVideoTest,
+                  onChanged: settings.setWrongWayVideoTest,
+                ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('M3 · Traffic signs'),
             SettingsGroup(
               children: [
+                SettingsSwitch(
+                  icon: Icons.signpost_outlined,
+                  title: 'Traffic sign detection',
+                  subtitle: config.signDetection
+                      ? 'On Drive: sign model and OCR run'
+                      : 'Off: no sign cards or sign voice on Drive',
+                  value: config.signDetection,
+                  onChanged: settings.setSignDetection,
+                ),
                 SettingsRow(
                   icon: Icons.traffic_outlined,
                   title: 'Sign recognition test',
@@ -279,7 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Permissions'),
             SettingsGroup(
               children: [
@@ -291,7 +439,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Account'),
             SettingsGroup(
               children: [
@@ -314,18 +462,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   SettingsRow(
                     icon: Icons.lock_outline_rounded,
                     title: 'Signed in with Google / Facebook',
-                    subtitle:
-                        'Email and password are managed by that provider',
+                    subtitle: 'Email and password are managed by that provider',
                     showChevron: false,
                     onTap: null,
                   ),
-                SettingsRow(
-                  icon: Icons.logout_rounded,
-                  title: 'Sign out',
-                  tint: AppColors.alert,
-                  showChevron: false,
-                  onTap: _confirmSignOut,
-                ),
                 SettingsRow(
                   icon: Icons.delete_outline_rounded,
                   title: 'Delete account',
@@ -335,7 +475,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('About'),
             SettingsGroup(
               children: [
@@ -357,7 +497,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             const SectionLabel('Data'),
             SettingsGroup(
               children: [
@@ -392,7 +532,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             if (kDebugMode) ...[
-              const SizedBox(height: 22),
+              const SizedBox(height: 16),
               const SectionLabel('Developer tools'),
               SettingsGroup(
                 children: [
@@ -416,10 +556,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Center(
               child: Text(
                 'RAASTA · $_appVersion',
-                style: GoogleFonts.dmSans(
-                  fontSize: 12,
-                  color: p.textSecondary,
-                ),
+                style: GoogleFonts.dmSans(fontSize: 12, color: p.textSecondary),
               ),
             ),
           ],

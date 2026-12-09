@@ -55,10 +55,24 @@ class HazardDetection {
     this.top,
     this.right,
     this.bottom,
+    this.announce = true,
+    this.groupCount = 1,
+    this.unsureAnimal = false,
   });
 
   final HazardType type;
   final double confidence;
+
+  /// An animal whose kind the model is not sure of: shown and spoken as
+  /// "Animal" instead of guessing cow / goat / horse.
+  final bool unsureAnimal;
+
+  /// False = count it for the trip log but do not show a card or speak
+  /// (voice cooldown, or another hazard took the voice slot).
+  final bool announce;
+
+  /// How many hazards of this type are in view together ("3 potholes ahead").
+  final int groupCount;
 
   /// Unused for live YOLO. Kept so older callers compile.
   final double? distanceMeters;

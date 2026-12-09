@@ -21,7 +21,12 @@ enum HazardType {
   donkey,
   goat,
   roadSign,
-  wrongWay;
+  wrongWay,
+
+  /// Trip counts only: an animal whose kind the model was unsure of (the
+  /// alert said "Animal"). Never a YOLO class. Last, so stored names of
+  /// older trips keep their meaning.
+  animal;
 
   /// Pothole, crack, or speed bump (M2). One spoken slot with life hazards.
   bool get isRoadHazard =>
@@ -38,7 +43,8 @@ enum HazardType {
       this == HazardType.cat ||
       this == HazardType.horse ||
       this == HazardType.donkey ||
-      this == HazardType.goat;
+      this == HazardType.goat ||
+      this == HazardType.animal;
 
   String get label {
     switch (this) {
@@ -68,8 +74,28 @@ enum HazardType {
         return 'Road sign';
       case HazardType.wrongWay:
         return 'Wrong way';
+      case HazardType.animal:
+        return 'Animal';
     }
   }
+
+  /// Animal picture for cards and chips. Material Icons has no cow, goat or
+  /// horse, and the paw used before looked like a cat's. Null = use [icon].
+  String? get emoji => switch (this) {
+        HazardType.cow => '🐄',
+        HazardType.buffalo => '🐃',
+        HazardType.goat => '🐐',
+        HazardType.horse => '🐎',
+        // 🫏 is Emoji 15 (2022); older phones show a box, so use a horse face.
+        HazardType.donkey => '🐴',
+        HazardType.dog => '🐕',
+        HazardType.cat => '🐈',
+        HazardType.animal => unsureAnimalEmoji,
+        _ => null,
+      };
+
+  /// Shown for an animal whose kind is unsure ("Animal on the road").
+  static const unsureAnimalEmoji = '🐾';
 
   IconData get icon {
     switch (this) {
@@ -86,6 +112,7 @@ enum HazardType {
       case HazardType.horse:
       case HazardType.donkey:
       case HazardType.goat:
+      case HazardType.animal:
         return Icons.pets_rounded;
       case HazardType.dog:
       case HazardType.cat:
@@ -109,6 +136,7 @@ enum HazardType {
         return AppColors.sky;
       case HazardType.cow:
       case HazardType.buffalo:
+      case HazardType.animal:
         return const Color(0xFF8D6E63);
       case HazardType.dog:
       case HazardType.cat:
