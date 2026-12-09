@@ -399,6 +399,10 @@ const signPhrases = <SignPhrase>[
     patterns: [
       ['NARROW', 'ROAD'],
       ['ROAD', 'NARROWS'],
+      ['SINGLE', 'LANE'],
+      ['SINGLE', 'LANE', 'TRAFFIC'],
+      ['ONE', 'LANE', 'ROAD'],
+      ['LANE', 'ENDS'],
     ],
     title: 'Narrow road',
     english: 'Road narrows ahead',
@@ -502,6 +506,54 @@ const signPhrases = <SignPhrase>[
     urdu: 'اپنی لین میں رہیں۔',
     kind: SignPhraseKind.info,
     speak: false,
+  ),
+  SignPhrase(
+    id: 'two_way_traffic',
+    patterns: [
+      ['TWO', 'WAY', 'TRAFFIC'],
+      ['TWO', 'WAY'],
+      ['ONCOMING', 'TRAFFIC'],
+    ],
+    title: 'Two-way traffic',
+    english: 'Two-way traffic ahead. Keep left.',
+    urdu: 'آگے دو طرفہ ٹریفک ہے۔ بائیں رہیں۔',
+    kind: SignPhraseKind.warning,
+  ),
+  SignPhrase(
+    id: 'lane_closed',
+    patterns: [
+      ['LANE', 'CLOSED'],
+      ['RIGHT', 'LANE', 'CLOSED'],
+      ['LEFT', 'LANE', 'CLOSED'],
+    ],
+    title: 'Lane closed',
+    english: 'Lane closed ahead. Change lane carefully.',
+    urdu: 'آگے لین بند ہے۔ احتیاط سے لین بدلیں۔',
+    kind: SignPhraseKind.warning,
+  ),
+  SignPhrase(
+    id: 'slippery_road',
+    patterns: [
+      ['SLIPPERY', 'ROAD'],
+      ['SLIPPERY', 'WHEN', 'WET'],
+      ['SLIPPERY'],
+    ],
+    title: 'Slippery road',
+    english: 'Slippery road ahead. Drive slowly.',
+    urdu: 'آگے سڑک پھسلنی ہے۔ آہستہ چلائیں۔',
+    kind: SignPhraseKind.warning,
+  ),
+  SignPhrase(
+    id: 'merge',
+    patterns: [
+      ['MERGE'],
+      ['MERGING', 'TRAFFIC'],
+      ['TRAFFIC', 'MERGES'],
+    ],
+    title: 'Merging traffic',
+    english: 'Merging traffic ahead',
+    urdu: 'آگے ٹریفک مل رہی ہے۔',
+    kind: SignPhraseKind.warning,
   ),
 ];
 

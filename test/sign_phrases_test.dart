@@ -19,6 +19,16 @@ void main() {
       expect(id('TOLL PLAZA 2 KM'), 'toll_plaza');
     });
 
+    test('lane and traffic boards added after phone tests', () {
+      expect(id('SINGLE LANE TRAFFIC'), 'narrow_road');
+      expect(id('SINGLE\nLANE\nTRAFFIC'), 'narrow_road');
+      expect(id('TWO WAY TRAFFIC'), 'two_way_traffic');
+      expect(id('RIGHT LANE CLOSED'), 'lane_closed');
+      expect(id('SLIPPERY WHEN WET'), 'slippery_road');
+      expect(id('MERGING TRAFFIC'), 'merge');
+      expect(id('ONE WAY'), 'one_way');
+    });
+
     test('handles line breaks, punctuation and lowercase', () {
       expect(id('No\nU-Turn'), 'no_u_turn');
       expect(id('diversion ahead!'), 'diversion');

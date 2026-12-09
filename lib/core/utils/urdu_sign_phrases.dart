@@ -61,7 +61,7 @@ const urduPhrasePatterns = <String, List<String>>{
   'diversion': ['متبادل راستہ', 'عارضی راستہ'],
   'accident_zone': ['حادثات کا علاقہ', 'حادثات والا علاقہ', 'حادثات'],
   'narrow_bridge': ['تنگ پل', 'آگے پل ہے'],
-  'narrow_road': ['تنگ سڑک', 'سڑک تنگ ہے'],
+  'narrow_road': ['تنگ سڑک', 'سڑک تنگ ہے', 'یک رویہ سڑک'],
   'roundabout': ['گول چکر', 'گول چوک'],
   'pedestrian_crossing': ['پیدل گزرگاہ', 'پیدل چلنے والوں کا راستہ'],
   'railway_crossing': ['ریلوے پھاٹک', 'ریلوے کراسنگ', 'پھاٹک'],
@@ -69,6 +69,10 @@ const urduPhrasePatterns = <String, List<String>>{
   'bus_stop': ['بس اسٹاپ', 'بس سٹاپ'],
   'seat_belt': ['سیٹ بیلٹ باندھیں', 'حفاظتی بیلٹ باندھیں', 'سیٹ بیلٹ'],
   'lane_discipline': ['لین کی پابندی کریں', 'اپنی لین میں رہیں'],
+  'two_way_traffic': ['دو طرفہ ٹریفک', 'دو طرفہ'],
+  'lane_closed': ['لین بند ہے'],
+  'slippery_road': ['پھسلنی سڑک', 'سڑک پھسلنی ہے'],
+  'merge': ['ٹریفک مل رہی ہے'],
 };
 
 /// Letters treated as the same, because Tesseract and different fonts mix
